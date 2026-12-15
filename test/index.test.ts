@@ -204,7 +204,7 @@ describe("coverage", () => {
 			exclusions,
 			perspectives: [{ title: "p", constants: {}, variables: ["P", "Q", "R", "S"], strength: 2, expect: noop }],
 		})
-		assert.ok(tests.length < 81 - 9 - 9)
+		assert.ok(tests.length <= 12, `${tests.length} rows`)
 		assertCovering(big, exclusions, {}, ["P", "Q", "R", "S"], 2, tests)
 	})
 
@@ -246,6 +246,55 @@ describe("coverage", () => {
 		})
 		assert.equal(tests.length, 6)
 		assertCovering(big, exclusions, {}, ["Course", "Grade"], 2, tests)
+	})
+})
+
+describe("array size", () => {
+	/** P0, P1, ... with the given numbers of values */
+	const uniform = (sizes: number[]) => Object.fromEntries(
+		sizes.map((n, i) => [`P${i}`, Array.from({ length: n }, (_, v) => `v${v}`)]),
+	)
+	const run = (domain: Record<string, string[]>, strength: number, exclusions: Record<string, string>[] = []) =>
+		generate({
+			domain,
+			exclusions,
+			perspectives: [{ title: "p", constants: {}, variables: Object.keys(domain), strength, expect: noop }],
+		})
+
+	// Upper bounds near the best known sizes; the previous greedy algorithm gave the numbers in comments
+	const cases: [string, number[], number, number][] = [
+		["3^4, pairwise (optimal 9)", [3, 3, 3, 3], 2, 9],          // was 21
+		["2^10, pairwise (optimal 6)", Array(10).fill(2), 2, 8],    // was 20
+		["4^6, pairwise", Array(6).fill(4), 2, 27],                 // was 64
+		["5^3 2^5, pairwise", [5, 5, 5, 2, 2, 2, 2, 2], 2, 27],     // was 45
+		["2^8, 3-way", Array(8).fill(2), 3, 14],                    // was 28
+		["3^6, 3-way", Array(6).fill(3), 3, 48],                    // was 81
+	]
+	for (const [name, sizes, strength, max] of cases) {
+		test(name, () => {
+			const domain = uniform(sizes)
+			const tests = run(domain, strength)
+			assert.ok(tests.length <= max, `${tests.length} rows, expected at most ${max}`)
+			assertCovering(domain, [], {}, Object.keys(domain), strength, tests)
+		})
+	}
+
+	test("4^6, pairwise with exclusions", () => {
+		const domain = uniform(Array(6).fill(4))
+		const exclusions: Record<string, string>[] = [{ P0: "v0", P1: "v1" }, { P2: "v3", P3: "v3" }, { P4: "v0", P5: "v0" }]
+		const tests = run(domain, 2, exclusions)
+		assert.ok(tests.length <= 24, `${tests.length} rows`) // was 48
+		assertCovering(domain, exclusions, {}, Object.keys(domain), 2, tests)
+	})
+
+	test("3^13, pairwise", () => {
+		const tests = run(uniform(Array(13).fill(3)), 2)
+		assert.ok(tests.length <= 20, `${tests.length} rows`) // was 75
+	})
+
+	test("the output is the same on every run", () => {
+		const domain = uniform([4, 3, 3, 2, 2])
+		assert.deepEqual(run(domain, 2), run(domain, 2))
 	})
 })
 

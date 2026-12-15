@@ -278,15 +278,14 @@ function generateTestsByPerspective(
 
 	const strength = perspective.strength ?? variables.length
 	const fixed: Row = { ...constants }
-	if (complete(domain, defaults, exclusions, fixed) === null) {
+	const completer = new Completer(domain, defaults, exclusions)
+	if (completer.complete(fixed) === null) {
 		throw new Error(`Perspective "${title}": the constants match an exclusion, so no testcase can be generated.`)
 	}
 
-	// 1. Every combination of values that must be covered
-	const requirements = getRequirements(domain, defaults, exclusions, fixed, variables, strength)
-	// 2. Covering Array whose cells not needed by the requirements are filled with defaults
-	const rows = generateCoveringArray(domain, defaults, exclusions, fixed, requirements)
-	// 3. Expected results
+	// 1. Covering Array whose cells not needed by the combinations are filled with defaults
+	const rows = generateCoveringArray(domain, completer, fixed, variables, strength)
+	// 2. Expected results
 	return rows.map(row => (perspective.expect(row) as Row | undefined) ?? row)
 }
 
@@ -321,39 +320,157 @@ function validatePerspective(domain: FlatDomain, perspective: FlatPerspective) {
 }
 
 /**
- * Lists every combination of values that must be covered:
- * for each subset of `strength` variables, every combination of their values
- * that can appear in at least one testcase without matching an exclusion.
+ * Builds a Covering Array of the given strength over the variables with the IPOG strategy
+ * (In-Parameter-Order-General), extended with exclusions:
+ *
+ * 1. The variables are added one at a time. When a variable is added, the t-way combinations
+ *    that involve it and t-1 variables added before are the ones to cover.
+ * 2. Horizontal growth: each existing row takes the value that covers the most of them.
+ * 3. Vertical growth: the combinations still uncovered fill empty cells of existing rows,
+ *    or are added as new rows.
+ * 4. Empty cells are filled (defaults preferred), and rows whose combinations are all covered
+ *    by other rows are removed.
+ *
+ * A cell is assigned only if the row can still be completed without matching an exclusion,
+ * and only combinations that some valid testcase can contain are required.
  */
-function getRequirements(
+function generateCoveringArray(
 	domain: FlatDomain,
-	defaults: Row,
-	exclusions: readonly FlatExclusion[],
+	completer: Completer,
 	fixed: Row,
 	variables: readonly string[],
 	strength: number,
 ): Row[] {
+	if (variables.length === 0) {
+		return [completer.complete(fixed) as Row]
+	}
+	// Adding the variables with the most values first gives smaller arrays.
+	// For full combinations the given order is kept, so that the rows come in lexicographic order.
+	const order = strength === variables.length
+		? [...variables]
+		: [...variables].sort((a, b) => domain[b].length - domain[a].length)
+
+	const rows: Row[] = []
 	const requirements: Row[] = []
-	for (const combination of getSubsets(variables, strength)) {
-		const expand = (index: number, partial: Row) => {
-			if (index === combination.length) {
-				// Keep only combinations that some full testcase can contain
-				if (complete(domain, defaults, exclusions, { ...fixed, ...partial }) !== null) {
-					requirements.push(partial)
-				}
-				return
+	for (let i = strength - 1; i < order.length; i++) {
+		const variable = order[i]
+		const earlier = getSubsets(order.slice(0, i), strength - 1)
+		// Combinations to cover: those of `variable` with every subset of t-1 earlier variables
+		const uncovered = new Map<string, Row>()
+		for (const subset of earlier) {
+			const keys = [...subset, variable]
+			for (const combination of getCombinations(domain, completer, fixed, keys)) {
+				uncovered.set(combinationKey(keys, combination), combination)
 			}
-			const variable = combination[index]
+		}
+		requirements.push(...uncovered.values())
+
+		// Horizontal growth
+		for (const row of rows) {
+			let best: string | undefined
+			let best_covered: string[] = []
 			for (const value of domain[variable]) {
-				const next = { ...partial, [variable]: value }
-				if (!isExcluded({ ...fixed, ...next }, exclusions)) {
-					expand(index + 1, next)
+				const candidate = { ...row, [variable]: value }
+				const covered = earlier
+					.filter(subset => subset.every(key => row[key] !== undefined))
+					.map(subset => combinationKey([...subset, variable], candidate))
+					.filter(key => uncovered.has(key))
+				if (covered.length > best_covered.length && completer.complete(candidate) !== null) {
+					best = value
+					best_covered = covered
+				}
+			}
+			// A row that would cover nothing keeps the cell empty for the vertical growth
+			if (best !== undefined) {
+				row[variable] = best
+				for (const key of best_covered) {
+					uncovered.delete(key)
 				}
 			}
 		}
-		expand(0, {})
+
+		// Vertical growth
+		for (const combination of uncovered.values()) {
+			const keys = Object.keys(combination)
+			if (rows.some(row => keys.every(key => row[key] === combination[key]))) {
+				continue
+			}
+			const target = rows.find(row =>
+				keys.every(key => row[key] === undefined || row[key] === combination[key]) &&
+				completer.complete({ ...row, ...combination }) !== null
+			)
+			if (target) {
+				Object.assign(target, combination)
+			} else {
+				rows.push({ ...fixed, ...combination })
+			}
+		}
 	}
-	return requirements
+
+	// Every row was checked to be completable when a cell was assigned
+	const completed = rows.map(row => completer.complete(row) as Row)
+	return removeRedundantRows(completed, requirements)
+}
+
+/**
+ * Lists the combinations of values of `keys` that some valid testcase can contain.
+ */
+function getCombinations(
+	domain: FlatDomain,
+	completer: Completer,
+	fixed: Row,
+	keys: readonly string[],
+): Row[] {
+	const result: Row[] = []
+	const expand = (index: number, partial: Row) => {
+		if (index === keys.length) {
+			if (completer.complete({ ...fixed, ...partial }) !== null) {
+				result.push(partial)
+			}
+			return
+		}
+		const key = keys[index]
+		for (const value of domain[key]) {
+			const next = { ...partial, [key]: value }
+			if (!completer.isExcluded({ ...fixed, ...next })) {
+				expand(index + 1, next)
+			}
+		}
+	}
+	expand(0, {})
+	return result
+}
+
+/**
+ * Identifies the combination of the values of `keys` in a row.
+ */
+function combinationKey(keys: readonly string[], row: Row): string {
+	return JSON.stringify(keys.map(key => [key, row[key]]))
+}
+
+/**
+ * Removes rows, starting from the last one, whose required combinations are all covered by other rows.
+ */
+function removeRedundantRows(rows: readonly Row[], requirements: readonly Row[]): Row[] {
+	const covers = (row: Row, requirement: Row) =>
+		Object.keys(requirement).every(key => row[key] === requirement[key])
+	const covered_by = rows.map(row => requirements.filter(requirement => covers(row, requirement)))
+	const count = new Map<Row, number>()
+	for (const list of covered_by) {
+		for (const requirement of list) {
+			count.set(requirement, (count.get(requirement) ?? 0) + 1)
+		}
+	}
+	const keep = rows.map(() => true)
+	for (let r = rows.length - 1; r >= 0; r--) {
+		if (covered_by[r].every(requirement => (count.get(requirement) as number) > 1)) {
+			keep[r] = false
+			for (const requirement of covered_by[r]) {
+				count.set(requirement, (count.get(requirement) as number) - 1)
+			}
+		}
+	}
+	return rows.filter((_, r) => keep[r])
 }
 
 /**
@@ -374,71 +491,61 @@ function getSubsets<T>(array: readonly T[], m: number): T[][] {
 }
 
 /**
- * Builds a Covering Array that contains every requirement, then fills the remaining cells.
- * A requirement is merged into an existing row only if the row can still be completed
- * without matching an exclusion; otherwise a new row is added.
+ * Fills the empty cells of rows so that they match no exclusion, and remembers the results.
  */
-function generateCoveringArray(
-	domain: FlatDomain,
-	defaults: Row,
-	exclusions: readonly FlatExclusion[],
-	fixed: Row,
-	requirements: readonly Row[],
-): Row[] {
-	const rows: Row[] = []
-	for (const requirement of requirements) {
-		const keys = Object.keys(requirement)
-		// Already covered
-		if (rows.some(row => keys.every(key => row[key] === requirement[key]))) {
-			continue
-		}
-		// Merge into the first row that has no conflicting cell and stays completable
-		const target = rows.find(row =>
-			keys.every(key => row[key] === undefined || row[key] === requirement[key]) &&
-			complete(domain, defaults, exclusions, { ...row, ...requirement }) !== null
-		)
-		if (target) {
-			Object.assign(target, requirement)
-		} else {
-			rows.push({ ...fixed, ...requirement })
-		}
-	}
-	// Every row was checked to be completable when it was built
-	return rows.map(row => complete(domain, defaults, exclusions, row) as Row)
-}
+class Completer {
+	private readonly keys: string[]
+	private readonly cache = new Map<string, Row | null>()
 
-/**
- * Fills the empty cells of a row so that it matches no exclusion.
- * Defaults are preferred; other values are tried only when the defaults would be excluded.
- * Returns `null` when no such completion exists.
- */
-function complete(
-	domain: FlatDomain,
-	defaults: Row,
-	exclusions: readonly FlatExclusion[],
-	partial: Row,
-): Row | null {
-	const row: Row = { ...partial }
-	if (isExcluded(row, exclusions)) {
-		return null
+	constructor(
+		private readonly domain: FlatDomain,
+		private readonly defaults: Row,
+		private readonly exclusions: readonly FlatExclusion[],
+	) {
+		this.keys = Object.keys(domain)
 	}
-	const free = Object.keys(domain).filter(key => row[key] === undefined)
-	const fill = (index: number): boolean => {
-		if (index === free.length) {
-			return true
+
+	isExcluded(row: Row): boolean {
+		return isExcluded(row, this.exclusions)
+	}
+
+	/**
+	 * Returns the row with its empty cells filled, or `null` when every filling matches an exclusion.
+	 * Defaults are preferred; other values are tried only when the defaults would be excluded.
+	 */
+	complete(partial: Row): Row | null {
+		const cache_key = JSON.stringify(this.keys.map(key => partial[key] ?? null))
+		if (!this.cache.has(cache_key)) {
+			this.cache.set(cache_key, this.search(partial))
 		}
-		const key = free[index]
-		const values = [defaults[key], ...domain[key].filter(value => value !== defaults[key])]
-		for (const value of values) {
-			row[key] = value
-			if (!isExcluded(row, exclusions) && fill(index + 1)) {
+		const result = this.cache.get(cache_key) as Row | null
+		return result === null ? null : { ...result }
+	}
+
+	private search(partial: Row): Row | null {
+		const row: Row = { ...partial }
+		if (this.isExcluded(row)) {
+			return null
+		}
+		const free = this.keys.filter(key => row[key] === undefined)
+		const fill = (index: number): boolean => {
+			if (index === free.length) {
 				return true
 			}
+			const key = free[index]
+			const default_value = this.defaults[key]
+			const values = [default_value, ...this.domain[key].filter(value => value !== default_value)]
+			for (const value of values) {
+				row[key] = value
+				if (!this.isExcluded(row) && fill(index + 1)) {
+					return true
+				}
+			}
+			delete row[key]
+			return false
 		}
-		delete row[key]
-		return false
+		return fill(0) ? row : null
 	}
-	return fill(0) ? row : null
 }
 
 /**

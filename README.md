@@ -205,6 +205,8 @@ Without `strength`, every combination of the `variables` is generated, so the nu
 
 `strength` must be an integer from `1` to the number of `variables`. In the quick example above, adding `"strength": 2` reduces the test cases from 6 to 5.
 
+The covering array is built with the IPOG strategy (in-parameter-order), extended to respect the exclusions, and rows that only repeat combinations covered by other rows are removed. For example, pairwise testing of 13 parameters with 3 values each needs 20 test cases instead of 1,594,323 for every combination. The result is deterministic: the same input always gives the same test cases.
+
 ```diff
  {
  	"title": "Only registered users accessed from PC can access.",

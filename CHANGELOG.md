@@ -11,6 +11,9 @@
 - `strength: 0` is no longer accepted by the `CoveringStrength` type.
 - Export files are written synchronously, and write errors are thrown instead of logged.
 
+### Improved
+- Covering arrays are built with the IPOG strategy, extended to respect exclusions, and redundant rows are removed. Arrays with `strength` are much smaller, for example 9 instead of 21 test cases for pairwise testing of 4 parameters with 3 values each, and 20 instead of 75 for 13 parameters.
+
 ### Fixed
 - Without `defaults`, the default test case used leaf names (`IsAdmin`) instead of full paths (`Condition.User.IsAdmin`).
 - Exclusions could silently remove combinations that a perspective had to cover.
