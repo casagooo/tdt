@@ -1,9 +1,19 @@
 {
   "name": "tdt",
-  "version": "0.0.7",
+  "version": "0.1.0",
   "description": "Typed Decision Table",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "files": [
     "lib"
   ],
@@ -29,24 +39,21 @@
   },
   "homepage": "https://github.com/casagooo/tdt#readme",
   "devDependencies": {
-    "@types/node": "^18.11.18",
-    "nodemon": "^3.1.10",
-    "ts-node": "^10.9.1",
-    "typescript": "^4.9.4"
+    "@types/node": "^20.19.0",
+    "typescript": "^5.9.3"
   },
   "scripts": {
-    "start": "npm run build:live",
-    "build": "tsc -p .",
-    "build:live": "nodemon --watch 'src/**/*.ts' --exec 'ts-node' src/index.ts",
-    "example:01": "npm run build; node ./lib/examples/01_basic/index.js",
-    "example:02": "npm run build; node ./lib/examples/02_not_typed_args/index.js",
-    "example:03": "npm run build; node ./lib/examples/03_regexp_exclusion/index.js",
-    "example:04": "npm run build; node ./lib/examples/04_covering_array_strength/index.js",
-    "example:input_files": "rm -rf ./lib;npm run build;mkdir ./lib/examples;mkdir ./lib/examples/input_files;cp ./examples/input_files/* ./lib/examples/input_files;cd ./lib;node index.js"
+    "clean": "node -e \"for (const d of ['lib','build-test']) require('fs').rmSync(d, {recursive: true, force: true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "tsc -p tsconfig.json",
+    "test": "node --test build-test/test/index.test.js",
+    "prepublishOnly": "npm run build && npm test",
+    "example:01": "tsc -p tsconfig.json && node build-test/examples/01_basic/index.js",
+    "example:02": "tsc -p tsconfig.json && node build-test/examples/02_not_typed_args/index.js",
+    "example:03": "tsc -p tsconfig.json && node build-test/examples/03_regexp_exclusion/index.js",
+    "example:04": "tsc -p tsconfig.json && node build-test/examples/04_covering_array_strength/index.js"
   },
   "author": "casago",
-  "license": "MIT",
-  "dependencies": {
-    "got": "^12.5.3"
-  }
+  "license": "MIT"
 }
