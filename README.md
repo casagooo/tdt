@@ -1,163 +1,60 @@
 # Typed Decision Table
+
 ## Overview
-This tool, written in Typescript, automates the generation of test cases in the form of a [Decision Table](https://www.visual-paradigm.com/product/articles/decision-table-explained/) from minimal inputs. There's no need to manually input each cell in the table.
+`tdt` generates test cases in the form of a [decision table](https://www.visual-paradigm.com/product/articles/decision-table-explained/) from a small, typed description of your parameters. There is no need to fill in each cell of the table by hand.
 
-Leveraging the power of Typescript generics, the tool ensures that the generated test cases are typed according to your specifications. This feature facilitates the accurate handling of keys and values in any test code you write.
+You describe:
 
-Furthermore, not just the outputs but also some of the inputs are typed using generics, streamlining the process of preparing the necessary inputs.
+- the **domain**: every parameter and the values it can take,
+- the **perspectives**: which parameters to combine, and how to compute the expected result,
+- optionally, the **defaults** and the **exclusions** (combinations that are impossible or meaningless).
 
-Additional features of this tool include:
+`tdt` then lists the combinations of values for each perspective. By default every combination is listed; with a [covering array](https://math.nist.gov/coveringarrays/coveringarray.html) `strength` (for example pairwise, `strength: 2`) far fewer test cases are needed while every pair of values is still tested.
 
-- File output in JSON or Markdown format.
-- Support for the strength of the [Covering Array](https://math.nist.gov/coveringarrays/coveringarray.html).
+Thanks to TypeScript generics, both the inputs and the generated test cases are typed from your domain: parameter paths and values are checked and auto-completed by your editor.
+
+Other features:
+
+- Export to JSON, or to a Markdown decision table.
+- Exclusions by value or by regular expression.
 
 ## Install
-`npm install tdt`
-
-## Example
-Generate test cases as shown in the example below. The output is an array of objects, with each object representing a single test case.
-
-###### Example:
-```
-const tests = generateTests({
-	domain,
-	defaults,
-	exclusions,
-	perspectives,
-});
-
-console.log(tests)
-/*
-[
-	{
-		'Condition.User.IsRegistered': 'True',
-		'Condition.User.IsAdmin': 'True',
-		'Condition.Device': 'Mobile',
-		ExpectedResult: 'Failure',
-		Perspective: 'Only registered users accessed from PC can access.',
-		ID: '1'
-	},
-	{
-		'Condition.User.IsRegistered': 'True',
-		'Condition.User.IsAdmin': 'True',
-		'Condition.Device': 'PC',
-		ExpectedResult: 'Success',
-		Perspective: 'Only registered users accessed from PC can access.',
-		ID: '2'
-	},
-	{
-		'Condition.User.IsRegistered': 'True',
-		'Condition.User.IsAdmin': 'False',
-		'Condition.Device': 'Mobile',
-		ExpectedResult: 'Failure',
-		Perspective: 'Only registered users accessed from PC can access.',
-		ID: '3'
-	},
-	{
-		'Condition.User.IsRegistered': 'True',
-		'Condition.User.IsAdmin': 'False',
-		'Condition.Device': 'PC',
-		ExpectedResult: 'Success',
-		Perspective: 'Only registered users accessed from PC can access.',
-		ID: '4'
-	},
-	{
-		'Condition.User.IsRegistered': 'False',
-		'Condition.User.IsAdmin': 'False',
-		'Condition.Device': 'Mobile',
-		ExpectedResult: 'Failure',
-		Perspective: 'Only registered users accessed from PC can access.',
-		ID: '5'
-	},
-	{
-		'Condition.User.IsRegistered': 'False',
-		'Condition.User.IsAdmin': 'False',
-		'Condition.Device': 'PC',
-		ExpectedResult: 'Failure',
-		Perspective: 'Only registered users accessed from PC can access.',
-		ID: '6'
-	}
-]
-*/
+```sh
+npm install --save-dev tdt
 ```
 
-## Usage
-To generate test cases, you'll need the following inputs:
+Requires Node.js 18 or later. Use it from TypeScript to get the typed inputs and outputs.
 
-1. Prepare arguments of `generateTests` function.
-	1-1. Parameter domains (all potential values for the parameters).
-	1-2. Default values for the parameters.
-	1-3. Combinations of values to exclude.
-	1-4. Testing perspectives.
-2. Call `generateTests` function.
+## Quick example
+```ts
+import { generateTests, Defaults, Exclusions, Perspectives, Test } from "tdt";
 
-### 1. Prepare arguments of `generateTests` function
-#### 1-1. Parameter Domains
-List all potential values for every parameter associated with the test condition. This should also encompass expected results.
-
-###### Example:
-```
 const domain = {
-	"Condition":{
-		"User":{
-			"IsRegistered":[
-				"True",
-				"False"
-			],
-			"IsAdmin":[
-				"True",
-				"False"
-			]
+	"Condition": {
+		"User": {
+			"IsRegistered": ["True", "False"],
+			"IsAdmin": ["True", "False"],
 		},
-		"Device":[
-			"Mobile",
-			"PC"
-		]
+		"Device": ["Mobile", "PC"],
 	},
-	"ExpectedResult":[
-		"Success",
-		"Failure",
-		"Any"
-	]
+	"ExpectedResult": ["Success", "Failure", "Any"],
 } as const;
 type ExampleDomain = typeof domain;
-```
-Unlike other inputs, this one isn't typed as a generic type. You have the flexibility to define its structure, provided it meets the necessary criteria. Based on this structure, the subsequent inputs (items `2.`, `3.`, and `4.`) will be automatically typed.
 
-#### 1-2. Default Values for the Parameters
-Specify the default values for the parameters outlined in section `1.`. For each parameter, select a value from the list of potential values. These defaults are used when a parameter value isn't explicitly set in a test case.
-###### Example:
-```
-const defaults : Defaults<ExampleDomain> = {
-	"Condition":{
-		"User":{
-			"IsRegistered" : "True",
-			"IsAdmin" : "False"
-		},
-		"Device":"Mobile"
+const defaults: Defaults<ExampleDomain> = {
+	"Condition": {
+		"User": { "IsRegistered": "True", "IsAdmin": "False" },
+		"Device": "Mobile",
 	},
-	"ExpectedResult":"Any"
-} as const;
-```
+	"ExpectedResult": "Any",
+};
 
-#### 1-3. Combinations of Values to Exclude
-Use this to omit combinations of parameter values that are either impossible or lack significance. Multiple combinations can be excluded.
-###### Example:
-```
-const exclusions:Exclusions<ExampleDomain> = [
-	{
-		"Condition.User.IsRegistered" : "False",
-		"Condition.User.IsAdmin" : "True"
-	}
-] as const;
-```
+const exclusions: Exclusions<ExampleDomain> = [
+	// An unregistered user cannot be an administrator
+	{ "Condition.User.IsRegistered": "False", "Condition.User.IsAdmin": "True" },
+];
 
-#### 1-4. Testing Perspectives
-This determines the approach for generating test cases. Typically, test cases should be formulated based on a specific perspective or focus. Hence, this tool generates all test cases in alignment with the provided perspectives.
-
-###### Example:
-```
-const perspectives:Perspectives<ExampleDomain> = [
+const perspectives: Perspectives<ExampleDomain> = [
 	{
 		"title": "Only registered users accessed from PC can access.",
 		"constants": {},
@@ -166,108 +63,186 @@ const perspectives:Perspectives<ExampleDomain> = [
 			"Condition.User.IsAdmin",
 			"Condition.Device",
 		],
-		"expect": (test:Test<ExampleDomain>)=>{
-			if(
+		"expect": (test: Test<ExampleDomain>) => {
+			if (
 				test["Condition.User.IsRegistered"] === "True" &&
 				test["Condition.Device"] === "PC"
-			){
+			) {
 				test["ExpectedResult"] = "Success";
-			}else{
+			} else {
 				test["ExpectedResult"] = "Failure";
 			}
-			return test
 		},
-	}
-] as const;
-```
-### 2. Call `generateTests` function
-```
-const tests = generateTests({
-    domain,
-    defaults,
-    exclusions,
-    perspectives,
-});
-console.log(tests)
+	},
+];
+
+const tests = generateTests({ domain, defaults, exclusions, perspectives });
+console.log(tests);
 ```
 
-## Features
-### Export in JSON or Markdown Format
-By setting certain options in the `generateTests` arguments, you can export the test cases to files.
+The result is an array with one object per test case (6 test cases here, since the exclusion removes 2 of the 8 combinations):
 
-###### Example of setting an option:
-```:diff
-const tests = generateTests({
-	domain,
-	defaults,
-	exclusions,
-	perspectives,
-+	export_option: {
-+		json:{
-+			file_path: '01.json',
-+		},
-+		markdown:{
-+			file_path: '01.md',
-+			true_symbol: 'X',
-+			false_symbol: '-'
-+		}
-+	}
-});
-```
-###### Example of a JSON file:
-```
+```js
 [
 	{
-		"Condition.User.IsRegistered": "True",
-		"Condition.User.IsAdmin": "True",
-		"Condition.Device": "Mobile",
-		"ExpectedResult": "Failure",
-		"Perspective": "Only registered users accessed from PC can access.",
-		"ID": "1"
+		ID: '1',
+		Perspective: 'Only registered users accessed from PC can access.',
+		'Condition.User.IsRegistered': 'True',
+		'Condition.User.IsAdmin': 'True',
+		'Condition.Device': 'Mobile',
+		ExpectedResult: 'Failure'
 	},
 	{
-		"Condition.User.IsRegistered": "True",
-		"Condition.User.IsAdmin": "True",
-		"Condition.Device": "PC",
-		"ExpectedResult": "Success",
-		"Perspective": "Only registered users accessed from PC can access.",
-		"ID": "2"
+		ID: '2',
+		Perspective: 'Only registered users accessed from PC can access.',
+		'Condition.User.IsRegistered': 'True',
+		'Condition.User.IsAdmin': 'True',
+		'Condition.Device': 'PC',
+		ExpectedResult: 'Success'
 	},
-	{
-		"Condition.User.IsRegistered": "True",
-		"Condition.User.IsAdmin": "False",
-		"Condition.Device": "Mobile",
-		"ExpectedResult": "Failure",
-		"Perspective": "Only registered users accessed from PC can access.",
-		"ID": "3"
-	},
-	{
-		"Condition.User.IsRegistered": "True",
-		"Condition.User.IsAdmin": "False",
-		"Condition.Device": "PC",
-		"ExpectedResult": "Success",
-		"Perspective": "Only registered users accessed from PC can access.",
-		"ID": "4"
-	},
-	{
-		"Condition.User.IsRegistered": "False",
-		"Condition.User.IsAdmin": "False",
-		"Condition.Device": "Mobile",
-		"ExpectedResult": "Failure",
-		"Perspective": "Only registered users accessed from PC can access.",
-		"ID": "5"
-	},
-	{
-		"Condition.User.IsRegistered": "False",
-		"Condition.User.IsAdmin": "False",
-		"Condition.Device": "PC",
-		"ExpectedResult": "Failure",
-		"Perspective": "Only registered users accessed from PC can access.",
-		"ID": "6"
-	}
+	// ... 4 more
 ]
 ```
-###### Example of a Markdown file:
+
+Each test case has the columns `ID` (sequential, from `"1"`), `Perspective` (the title of its perspective), then every parameter of the domain, in the order of the domain. The type of `tests` is `Test<ExampleDomain>[]`, so `tests[0]["Condition.Device"]` is typed as `"Mobile" | "PC" | undefined`.
+
+More examples are in [examples/](examples/); run them with `npm run example:01` to `npm run example:04`.
+
+## Usage
+`generateTests` takes one object with the following properties.
+
+| Property | Required | Description |
+|--|--|--|
+| `domain` | yes | Every parameter and its possible values. |
+| `perspectives` | yes | How test cases are expanded and how expected results are set. |
+| `defaults` | no | The value each parameter takes when a perspective does not set it. When omitted, the first value of each parameter is used. |
+| `exclusions` | no | Combinations of values that must not appear in any test case. |
+| `export_option` | no | Files to write the test cases to. |
+
+### `domain`
+A tree whose leaves are arrays of strings: the values each parameter can take. Include the expected result as a parameter too. Declare it `as const`, so that its values become literal types; `typeof domain` is then used to type the other inputs.
+
+```ts
+const domain = {
+	"Condition": {
+		"User": {
+			"IsRegistered": ["True", "False"],
+		},
+		"Device": ["Mobile", "PC"],
+	},
+	"ExpectedResult": ["Success", "Failure", "Any"],
+} as const;
+```
+
+A parameter is identified by its path, the keys joined with dots: `Condition.User.IsRegistered`.
+
+Rules (checked at runtime):
+
+- Every leaf is a non-empty array of distinct strings.
+- `ID` and `Perspective` cannot be top-level keys; they are added to every test case.
+- The types support a nesting depth of up to 4 levels, like `A.B.C.D`. Deeper parameters cannot be named in the typed inputs.
+
+The expected result can have any name, such as `ExpectedResult` or `Then`; it is an ordinary parameter set by `expect`.
+
+### `defaults`
+One value for every parameter, in the same tree structure as the domain. Parameters that a perspective does not combine take their default value.
+
+```ts
+const defaults: Defaults<ExampleDomain> = {
+	"Condition": {
+		"User": { "IsRegistered": "True" },
+		"Device": "Mobile",
+	},
+	"ExpectedResult": "Any",
+};
+```
+
+If a default value would produce an excluded combination, another value of that parameter is used for that test case.
+
+### `exclusions`
+Combinations that are impossible or meaningless. A test case is excluded when it matches **every** condition of at least one exclusion. A condition is either a value of the parameter or a regular expression.
+
+```ts
+const exclusions: Exclusions<ExampleDomain> = [
+	{ "Condition.User.IsRegistered": "False", "Condition.User.IsAdmin": "True" },
+	// Administrators never use a mobile device (regular expression)
+	{ "Condition.User.IsAdmin": "True", "Condition.Device": /^Mob/ },
+];
+```
+
+Exclusions never remove a combination that a perspective must cover, unless that combination is itself impossible.
+
+### `perspectives`
+Each perspective expands test cases from one point of view.
+
+| Property | Description |
+|--|--|
+| `title` | Written into the `Perspective` column, as is. |
+| `constants` | Parameters fixed to one value in this perspective. A parameter cannot be both a constant and a variable. |
+| `variables` | Parameters whose values are combined. With an empty array, the perspective yields a single test case. |
+| `expect` | Called for every test case to set the expected result. Modify the test case, or return a new one. |
+| `strength` | Optional; see below. |
+
+```ts
+const perspectives: Perspectives<ExampleDomain> = [
+	{
+		"title": "Mobile users cannot access.",
+		"constants": { "Condition.Device": "Mobile" },
+		"variables": ["Condition.User.IsRegistered", "Condition.User.IsAdmin"],
+		"expect": (test: Test<ExampleDomain>) => {
+			test["ExpectedResult"] = "Failure";
+		},
+	},
+];
+```
+
+#### `strength`: covering arrays
+Without `strength`, every combination of the `variables` is generated, so the number of test cases grows quickly. With `strength: t`, every combination of values of any `t` variables appears in at least one test case:
+
+- `strength: 1`: every value of every variable appears at least once.
+- `strength: 2`: every pair of values appears at least once (pairwise testing).
+- `strength` equal to the number of variables: every combination (the same as omitting it).
+
+`strength` must be an integer from `1` to the number of `variables`. In the quick example above, adding `"strength": 2` reduces the test cases from 6 to 5.
+
+```diff
+ {
+ 	"title": "Only registered users accessed from PC can access.",
+ 	"constants": {},
+ 	"variables": [
+ 		"Condition.User.IsRegistered",
+ 		"Condition.User.IsAdmin",
+ 		"Condition.Device",
+ 	],
+ 	"expect": (test: Test<ExampleDomain>) => { /* ... */ },
++	"strength": 2,
+ }
+```
+
+### `export_option`
+Writes the test cases to files. The files are written before `generateTests` returns, and write errors are thrown.
+
+```diff
+ const tests = generateTests({
+ 	domain,
+ 	defaults,
+ 	exclusions,
+ 	perspectives,
++	export_option: {
++		json: {
++			file_path: "01.json",
++		},
++		markdown: {
++			file_path: "01.md",
++			true_symbol: "X",  // default "T"
++			false_symbol: "-", // default "F"
++		},
++	},
+ });
+```
+
+The JSON file contains the same array that `generateTests` returns. The Markdown file is a decision table with one row per value and one column per test case:
+
 |||#1|#2|#3|#4|#5|#6|
 |--|--|--|--|--|--|--|--|
 |Condition.User.IsRegistered|True|X|X|X|X|-|-|
@@ -280,35 +255,16 @@ const tests = generateTests({
 ||Failure|X|-|X|-|X|X|
 ||Any|-|-|-|-|-|-|
 
+### Errors
+`generateTests` throws an `Error` when the input is inconsistent, for example a path or value that is not in the domain, an invalid `strength`, a parameter that is both a constant and a variable, or constants that match an exclusion.
 
-### Support for `strength` in Covering Array
-By default, this tool generates all possible combinations of the `variables` defined in the `perspectives`. However, this can result in a significantly large number of test cases.
-
-To mitigate this, you can set the `strength` for each `perspective`. By adjusting the `strength`, less relevant test cases will be filtered out. The `strength` value can range from `2` up to the total number of `variables` in the perspective. A lower `strength` value will yield fewer test cases.
-
-For instance, if the `perspective` is structured as below, and there are `3` `variables`, the `strength` can be set anywhere between `2` and `3`.
-
-###### Example of setting the `strength`:
-```:diff
-{
-	"title": "Only registered users accessed from PC can access.",
-	"constants": {},
-	"variables": [
-		"Condition.User.IsRegistered",
-		"Condition.User.IsAdmin",
-		"Condition.Device",
-	],
-	"expect": (test:Test<ExampleDomain>)=>{
-		if(
-			test["Condition.User.IsRegistered"] === "True" &&
-			test["Condition.Device"] === "PC"
-		){
-			test["ExpectedResult"] = "Success";
-		}else{
-			test["ExpectedResult"] = "Failure";
-		}
-		return test
-	},
-+	"strength" : 2,
-}
+## Development
+```sh
+npm install
+npm test          # type-check and run the tests
+npm run build     # build lib/
+npm run example:01
 ```
+
+## License
+[MIT](LICENSE.md)

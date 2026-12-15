@@ -5,7 +5,8 @@
  * it is possible to reduce relatively less effective test cases. 
  * If nothing is specified, it results in complete coverage.
  */
-import { generateTests, Exclusions, List, Perspectives, Tree } from '../../index';
+import * as path from 'path';
+import { generateTests, Exclusions, Perspectives, Defaults, Test } from '../../src/index';
 
 const domain = {
     "Given":{
@@ -40,7 +41,7 @@ const domain = {
     ],
 } as const;
 type ExampleDomain = typeof domain
-const defaults:Tree<ExampleDomain> = {
+const defaults:Defaults<ExampleDomain> = {
     "Given":{
         "User":{
             "Age":"10-19",
@@ -51,7 +52,7 @@ const defaults:Tree<ExampleDomain> = {
     },
     "When":"Try to post comments",
     "Then": "Any",
-} as const;
+};
 const exclusions:Exclusions<ExampleDomain> = [
     {
         "Given.User.isRegistered" : "False",
@@ -61,7 +62,7 @@ const exclusions:Exclusions<ExampleDomain> = [
         "Given.User.Age" : "0-9",
         "Given.User.Job" : "Teacher",
     },
-] as const;
+];
 const perspectives:Perspectives<ExampleDomain> = [
     {
         "title": "Only verified students or verified teachers can post comments.",
@@ -73,8 +74,8 @@ const perspectives:Perspectives<ExampleDomain> = [
             "Given.User.isRegistered",
             "Given.User.isEmailVerified",
         ],
-        "expect": (test:List<ExampleDomain>)=>{
-            if(test["Given.User.isEmailVerified"] && 
+        "expect": (test:Test<ExampleDomain>)=>{
+            if(test["Given.User.isEmailVerified"] === "True" && 
                 (test["Given.User.Job"] === "Student" || test["Given.User.Job"] === "Teacher")
             ){
                 test["Then"] = "Success";
@@ -85,7 +86,7 @@ const perspectives:Perspectives<ExampleDomain> = [
         },
         "strength" : 2,
     }
-] as const;
+];
 const tests = generateTests({
     domain,
     defaults,
@@ -93,10 +94,10 @@ const tests = generateTests({
     perspectives,
     export_option: {
         json:{
-            file_path: '04.json',
+            file_path: path.join(__dirname, '04.json'),
         },
         markdown:{
-            file_path: '04.md',
+            file_path: path.join(__dirname, '04.md'),
             true_symbol: 'X',
             false_symbol: '-',
         }

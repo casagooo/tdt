@@ -1,0 +1,10 @@
+{
+  // Builds the published library into lib/.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib",
+    "declaration": true
+  },
+  "include": ["src"]
+}

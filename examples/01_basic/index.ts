@@ -5,7 +5,7 @@
  * In this case, you can benefit from IDE autocompletion when creating arguments. 
  * If there is an issue with the arguments, an error will occur.
  */
-import { generateTests, Exclusions, Perspectives, Defaults, Test } from '../../index';
+import { generateTests, Exclusions, Perspectives, Defaults, Test } from '../../src/index';
 
 const domain = {
     "Condition":{
@@ -40,13 +40,13 @@ const defaults : Defaults<ExampleDomain> = {
         "Device":"Mobile"
     },
     "ExpectedResult":"Any"
-} as const;
+};
 const exclusions:Exclusions<ExampleDomain> = [
     {
         "Condition.User.IsRegistered" : "False",
         "Condition.User.IsAdmin" : "True"
     }
-] as const;
+];
 const perspectives:Perspectives<ExampleDomain> = [
     {
         "title": "Only registered users accessed from PC can access.",
@@ -68,10 +68,10 @@ const perspectives:Perspectives<ExampleDomain> = [
             return test
         },
     }
-] as const;
+];
 const tests = generateTests({
     domain,
-    //defaults,
+    defaults,
     exclusions,
     perspectives,
 });

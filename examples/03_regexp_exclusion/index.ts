@@ -1,13 +1,12 @@
 /**
- * Not Typed Args Example
+ * RegExp Exclusion Example
  * 
- * An example of not specifying types when declaring each argument in generateTests. 
- * In this case, IDE autocompletion will not be effective when creating arguments. 
- * An error will occur only if there is an issue with the arguments.
+ * An example of using regular expressions to exclude conditions from test cases. 
+ * In this case, the benefits of IDE autocompletion are not available for patterns specified by regular expressions.
  */
- import { generateTests, Exclusions, List, Perspectives, Tree } from '../../index';
+import { generateTests, Exclusions, Perspectives, Defaults, Test } from '../../src/index';
 
- const domain = {
+const domain = {
     "Given":{
         "Student":{
             "Course":[
@@ -32,7 +31,8 @@
         "Any",
     ],
 } as const;
-const defaults = {
+type ExampleDomain = typeof domain
+const defaults:Defaults<ExampleDomain> = {
     "Given":{
         "Student":{
             "Course":"Bachelor",
@@ -41,22 +41,18 @@ const defaults = {
     },
     "When":"Try to login",
     "Then": "Any",
-} as const;
-const exclusions = [
+};
+const exclusions:Exclusions<ExampleDomain> = [
     {
         "Given.Student.Course" : "Master",
-        "Given.Student.Grade" : "3",
-    },
-    {
-        "Given.Student.Course" : "Master",
-        "Given.Student.Grade" : "4",
+        "Given.Student.Grade" : /(3|4)/,
     },
     {
         "Given.Student.Course" : "Doctor",
         "Given.Student.Grade" : "4",
     },
-] as const;
-const perspectives = [
+];
+const perspectives:Perspectives<ExampleDomain> = [
     {
         "title": "Only Bachelors can login.",
         "constants": {
@@ -65,7 +61,7 @@ const perspectives = [
             "Given.Student.Course",
             "Given.Student.Grade",
         ],
-        "expect": (test)=>{
+        "expect": (test:Test<ExampleDomain>)=>{
             if(test["Given.Student.Course"] === "Bachelor"){
                 test["Then"] = "Pass";
             }else{
@@ -74,7 +70,7 @@ const perspectives = [
             return test
         }
     }
-] as const;
+];
 const tests = generateTests({
     domain,
     defaults,

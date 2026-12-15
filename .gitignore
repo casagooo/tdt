@@ -103,3 +103,6 @@ lib
 
 # TernJS port file
 .tern-port
+
+# Compiled tests and examples, and files written by the examples
+build-test

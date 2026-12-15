@@ -1,10 +1,11 @@
 /**
- * RegExp Exclusion Example
+ * Not Typed Args Example
  * 
- * An example of using regular expressions to exclude conditions from test cases. 
- * In this case, the benefits of IDE autocompletion are not available for patterns specified by regular expressions.
+ * An example of not specifying types when declaring each argument in generateTests. 
+ * In this case, IDE autocompletion will not be effective when creating arguments. 
+ * An error will occur only if there is an issue with the arguments.
  */
-import { generateTests, Exclusions, List, Perspectives, Tree, Defaults } from '../../index';
+import { generateTests } from '../../src/index';
 
 const domain = {
     "Given":{
@@ -31,8 +32,7 @@ const domain = {
         "Any",
     ],
 } as const;
-type ExampleDomain = typeof domain
-const defaults:Defaults<ExampleDomain> = {
+const defaults = {
     "Given":{
         "Student":{
             "Course":"Bachelor",
@@ -42,17 +42,21 @@ const defaults:Defaults<ExampleDomain> = {
     "When":"Try to login",
     "Then": "Any",
 } as const;
-const exclusions:Exclusions<ExampleDomain> = [
+const exclusions = [
     {
         "Given.Student.Course" : "Master",
-        "Given.Student.Grade" : /(3|4)/,
+        "Given.Student.Grade" : "3",
+    },
+    {
+        "Given.Student.Course" : "Master",
+        "Given.Student.Grade" : "4",
     },
     {
         "Given.Student.Course" : "Doctor",
         "Given.Student.Grade" : "4",
     },
 ] as const;
-const perspectives:Perspectives<ExampleDomain> = [
+const perspectives = [
     {
         "title": "Only Bachelors can login.",
         "constants": {
@@ -61,7 +65,7 @@ const perspectives:Perspectives<ExampleDomain> = [
             "Given.Student.Course",
             "Given.Student.Grade",
         ],
-        "expect": (test:List<ExampleDomain>)=>{
+        "expect": (test: any)=>{
             if(test["Given.Student.Course"] === "Bachelor"){
                 test["Then"] = "Pass";
             }else{
