@@ -333,7 +333,7 @@ describe("input validation", () => {
 		const p = [{ title: "p", constants: {}, variables: [], expect: noop }]
 		assert.throws(() => generate({ domain: { A: [] }, perspectives: p }), /has no values/)
 		assert.throws(() => generate({ domain: { A: ["x", "x"] }, perspectives: p }), /duplicate values/)
-		assert.throws(() => generate({ domain: { A: "x" } as never, perspectives: p }), /must be an array of strings or an object/)
+		assert.throws(() => generate({ domain: { A: "x" } as never, perspectives: p }), /must be an array of values, values\(\), or an object/)
 		assert.throws(() => generate({ domain: { ID: ["1"] }, perspectives: p }), /reserved/)
 		assert.throws(() => generate({ domain: { "A.B": ["1"], A: { B: ["2"] } }, perspectives: p }), /defined twice/)
 	})

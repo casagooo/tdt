@@ -47,7 +47,7 @@
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "pretest": "tsc -p tsconfig.json",
-    "test": "node --test build-test/test/index.test.js",
+    "test": "node --test build-test/test/index.test.js build-test/test/expected.test.js",
     "prepublishOnly": "npm run build && npm test",
     "example:01": "tsc -p tsconfig.json && node build-test/examples/01_basic/index.js",
     "example:02": "tsc -p tsconfig.json && node build-test/examples/02_not_typed_args/index.js",

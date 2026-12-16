@@ -15,6 +15,8 @@ Thanks to TypeScript generics, both the inputs and the generated test cases are 
 
 Other features:
 
+- Structured expected results, such as "allowed or not, for each of 15 actions", declared apart from the conditions and returned as typed trees.
+- Values other than strings (`true`, `false`, numbers, `null`), with labels for the exported files.
 - Export to JSON, or to a Markdown decision table.
 - Exclusions by value or by regular expression.
 
@@ -23,7 +25,7 @@ Other features:
 npm install --save-dev tdt
 ```
 
-Requires Node.js 18 or later. Use it from TypeScript to get the typed inputs and outputs.
+Requires Node.js 18 or later. Use it from TypeScript 5.0 or later to get the typed inputs and outputs.
 
 ## Quick example
 ```ts
@@ -117,10 +119,12 @@ More examples are in [examples/](examples/); run them with `npm run example:01` 
 | `perspectives` | yes | How test cases are expanded and how expected results are set. |
 | `defaults` | no | The value each parameter takes when a perspective does not set it. When omitted, the first value of each parameter is used. |
 | `exclusions` | no | Combinations of values that must not appear in any test case. |
+| `expected` | no | Expected results declared apart from the conditions; see [Structured expected results](#structured-expected-results). |
+| `output` | no | `"flat"` (default) or `"tree"`: the shape of the returned test cases. |
 | `export_option` | no | Files to write the test cases to. |
 
 ### `domain`
-A tree whose leaves are arrays of strings: the values each parameter can take. Include the expected result as a parameter too. Declare it `as const`, so that its values become literal types; `typeof domain` is then used to type the other inputs.
+A tree whose leaves are arrays of values: the values each parameter can take. Without [`expected`](#structured-expected-results), include the expected result as a parameter too. Declare it `as const`, so that its values become literal types; `typeof domain` is then used to type the other inputs.
 
 ```ts
 const domain = {
@@ -138,9 +142,21 @@ A parameter is identified by its path, the keys joined with dots: `Condition.Use
 
 Rules (checked at runtime):
 
-- Every leaf is a non-empty array of distinct strings.
+- Every leaf is a non-empty array of distinct values. A value is a string, a finite number, a boolean or `null`, and the values of a leaf must differ when converted to strings.
 - `ID` and `Perspective` cannot be top-level keys; they are added to every test case.
-- The types support a nesting depth of up to 4 levels, like `A.B.C.D`. Deeper parameters cannot be named in the typed inputs.
+- The types support a nesting depth of up to 6 levels, like `A.B.C.D.E.F`. Deeper parameters cannot be named in the typed inputs.
+- A leaf can be a `string[]` built at runtime, for example from a JSON file; its values are then typed as `string`.
+
+To give values labels for the exported files, declare the leaf with `values()`. `generateTests` returns the values themselves; the labels appear only in the JSON and Markdown files.
+
+```ts
+import { values } from "tdt";
+
+const domain = {
+	"Role": values(["admin", "guest"], { admin: "Administrator" }),
+	"LoggedIn": values([true, false], { true: "Yes", false: "No" }),
+} as const;
+```
 
 The expected result can have any name, such as `ExpectedResult` or `Then`; it is an ordinary parameter set by `expect`.
 
@@ -160,7 +176,7 @@ const defaults: Defaults<ExampleDomain> = {
 If a default value would produce an excluded combination, another value of that parameter is used for that test case.
 
 ### `exclusions`
-Combinations that are impossible or meaningless. A test case is excluded when it matches **every** condition of at least one exclusion. A condition is either a value of the parameter or a regular expression.
+Combinations that are impossible or meaningless. A test case is excluded when it matches **every** condition of at least one exclusion. A condition is either a value of the parameter or a regular expression, tested against the value converted to a string.
 
 ```ts
 const exclusions: Exclusions<ExampleDomain> = [
@@ -258,7 +274,71 @@ The JSON file contains the same array that `generateTests` returns. The Markdown
 ||Any|-|-|-|-|-|-|
 
 ### Errors
-`generateTests` throws an `Error` when the input is inconsistent, for example a path or value that is not in the domain, an invalid `strength`, a parameter that is both a constant and a variable, or constants that match an exclusion.
+`generateTests` throws an `Error` when the input is inconsistent, for example a path or value that is not in the domain, an invalid `strength`, a parameter that is both a constant and a variable, constants that match an exclusion, or a result of `expect` that does not match `expected`.
+
+## Structured expected results
+When each test case has many expected results, such as "allowed or not, and badge or not, for each of 15 actions", declare them in `expected`, apart from the conditions in `domain`:
+
+- Expected results are not combined and need no defaults.
+- `expect` receives the conditions as a tree (and, as its second argument, flattened) and **returns every expected result as a tree**. A missing result or a value that is not declared is a type error.
+- The same checks run again after each call: a missing, undeclared or invalid result throws an `Error` with the ID of the test case.
+
+```ts
+import { generateTests, values, repeatDomain, fromKeys } from "tdt";
+
+const ACTIONS = ["View", "Edit", "Delete"] as const;
+
+const tests = generateTests({
+	domain: {
+		"Condition": {
+			"State": ["Draft", "Published"],
+			"Role": ["Owner", "Guest"],
+		},
+	},
+	// The same results for each action: { View: {...}, Edit: {...}, Delete: {...} }
+	expected: repeatDomain(ACTIONS, {
+		"Allowed": values([true, false, "unspecified"], { true: "Yes", false: "No", unspecified: "Not specified" }),
+		"Badge": values([true, false]),
+	}),
+	perspectives: [
+		{
+			"title": "Only the owner can change a life.",
+			"constants": {},
+			"variables": ["Condition.State", "Condition.Role"],
+			"expect": (conditions) => fromKeys(ACTIONS, (action) => ({
+				"Allowed": action === "View" || conditions.Condition.Role === "Owner",
+				"Badge": conditions.Condition.State === "Draft",
+			})),
+		},
+	],
+	output: "tree",
+});
+
+tests[0];
+// {
+// 	id: "1",
+// 	perspective: "Only the owner can change a life.",
+// 	conditions: { Condition: { State: "Draft", Role: "Owner" } },
+// 	expected: {
+// 		View: { Allowed: true, Badge: true },
+// 		Edit: { Allowed: true, Badge: true },
+// 		Delete: { Allowed: true, Badge: true },
+// 	},
+// }
+tests[0].expected.Edit.Allowed; // typed as boolean | "unspecified"
+```
+
+Helpers:
+
+| Helper | Description |
+|--|--|
+| `values(list, labels?)` | A leaf whose values can be other than strings, with labels for the exported files. |
+| `repeatDomain(keys, subtree)` | The same subtree under each key, typed as `{ [key]: subtree }`. |
+| `fromKeys(keys, (key, index) => value)` | Like `Object.fromEntries`, but typed with the keys, so that it can build the result of `expect`. |
+
+With `output: "flat"` (the default), each test case is one object: `ID`, `Perspective`, the conditions, then the expected results, all keyed by path, like `"Edit.Allowed"`.
+
+To declare perspectives apart from the call, use `Perspectives<typeof domain, typeof expected>`.
 
 ## Development
 ```sh

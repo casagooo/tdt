@@ -23,6 +23,11 @@
 - Markdown export did not escape `|` or line breaks.
 
 ### Added
+- `expected`: expected results declared apart from the conditions. They are not combined, need no defaults, and `expect` returns them as a typed tree; missing or invalid results are type errors and are also checked at runtime, with the ID of the test case.
+- `output: "tree"`: test cases as `{ id, perspective, conditions, expected }` with typed trees.
+- `values()`: leaves whose values can be booleans, numbers or `null`, with labels used only in the exported files.
+- `repeatDomain()` and `fromKeys()`: helpers to build repeated subtrees and typed results.
+- Paths can be up to 6 levels deep in the types (was 4).
 - `exclusions` is optional.
 - `expect` may return a new test case instead of modifying the given one.
 - `Perspective` and `Exclusion` types are exported.

@@ -1,4 +1,76 @@
 //=============================================================================================================
+//	Values
+//=============================================================================================================
+/**
+ * A value a parameter or an expected result can take.
+ */
+export type Value = string | number | boolean | null
+
+/**
+ * Labels used in the exported files, keyed by the value converted to a string.
+ */
+export type Labels<T extends Value> = {
+	readonly [K in T as `${K}`]?: string
+}
+
+/**
+ * A list of values with labels for the exported files. Create it with `values()`.
+ */
+export class Values<V extends readonly Value[] = readonly Value[]> {
+	/** Distinguishes these values from a subtree of a domain */
+	readonly kind = "tdt.values" as const
+
+	constructor(
+		readonly list: V,
+		readonly labels: { readonly [key: string]: string | undefined } = {},
+	) {}
+}
+
+/**
+ * Declares the values of a leaf, with labels used only in the exported JSON and Markdown files.
+ * `generateTests` returns the values themselves.
+ *
+ * @example
+ * values([true, false, "unspecified"], { true: "可", false: "不可", unspecified: "仕様なし" })
+ */
+export function values<const V extends readonly Value[]>(list: V, labels?: Labels<V[number]>): Values<V> {
+	return new Values(list, labels)
+}
+
+/**
+ * Repeats the same subtree under each of the keys.
+ *
+ * @example
+ * repeatDomain(["View", "Edit"], { Allowed: [true, false] })
+ * // { View: { Allowed: [true, false] }, Edit: { Allowed: [true, false] } }
+ */
+export function repeatDomain<const K extends readonly string[], const S extends TreeDomain | LeafDomain>(
+	keys: K,
+	subtree: S,
+): { readonly [P in K[number]]: S } {
+	return fromKeys(keys, () => subtree)
+}
+
+/**
+ * Builds an object with one property per key; the value of each property is computed from the key.
+ * Unlike `Object.fromEntries`, the result is typed with the keys.
+ *
+ * @example
+ * fromKeys(["View", "Edit"], action => ({ Allowed: action === "View" }))
+ * // { View: { Allowed: true }, Edit: { Allowed: false } }
+ */
+export function fromKeys<const K extends readonly string[], const R>(
+	keys: K,
+	value: (key: K[number], index: number) => R,
+): { [P in K[number]]: R } {
+	const result: Record<string, R> = {}
+	keys.forEach((key, index) => {
+		result[key] = value(key, index)
+	})
+	return result as { [P in K[number]]: R }
+}
+
+//=============================================================================================================
 //	Common Types
 //=============================================================================================================
 /**
@@ -24,9 +96,31 @@ type Join<K, P> =
 		: never
 
 /**
+ * A leaf of a domain: the list of values a parameter can take.
+ */
+export type LeafDomain = readonly Value[] | Values
+
+/**
+ * Union of the values of a leaf.
+ */
+type LeafValues<L> =
+	L extends Values<infer V>
+		? V[number]
+		: L extends readonly Value[]
+			? L[number]
+			: never
+
+/**
+ * Domain of the parameters: a tree whose leaves are the lists of values each parameter can take.
+ */
+export type TreeDomain = {
+	readonly [key: string]: TreeDomain | LeafDomain
+}
+
+/**
  * Path to every leaf of an object (keys concatenated by dots).
  *
- * The nesting depth is limited to `D` (default 4) levels: a larger default makes TypeScript fail with
+ * The nesting depth is limited to `D` (default 6) levels: a much larger default makes TypeScript fail with
  * "Type instantiation is excessively deep and possibly infinite. (2589)".
  *
  * @example
@@ -39,10 +133,10 @@ type Join<K, P> =
  * }
  * type P = Path<Example> // 'a.x' | 'a.y' | 'b'
  */
-export type Path<T, D extends number = 4> =
+export type Path<T, D extends number = 6> =
 	[D] extends [never]
 		? never
-		: T extends readonly string[]
+		: T extends LeafDomain
 			? ""
 			: { [K in keyof T]-?: Join<K, Path<T[K], Prev[D]>> }[keyof T]
 
@@ -68,28 +162,26 @@ type Leaf<T, PATH extends string> =
 /**
  * Union of the values allowed at a given path of a domain.
  */
-type LeafValue<D, PATH extends string> =
-	Leaf<D, PATH> extends readonly string[]
-		? Leaf<D, PATH>[number]
-		: never
-
-/**
- * Domain of the parameters: a tree whose leaves are the lists of values each parameter can take.
- */
-export type TreeDomain = {
-	[key: string]: TreeDomain | readonly string[]
-}
+type LeafValue<D, PATH extends string> = LeafValues<Leaf<D, PATH>>
 
 /**
  * One concrete value for every parameter, in the same tree structure as the domain.
  */
 export type Tree<D extends TreeDomain> = {
 	[KEY in Extract<keyof D, string>]:
-		D[KEY] extends readonly string[]
-			? D[KEY][number]
+		D[KEY] extends LeafDomain
+			? LeafValues<D[KEY]>
 			: D[KEY] extends TreeDomain
 				? Tree<D[KEY]>
 				: never
+}
+
+/**
+ * One concrete value for every parameter, flattened into a one-dimensional associative array.
+ * Keys are paths concatenated with dots, like `Given.User.Type`.
+ */
+export type Flat<D extends TreeDomain> = {
+	[KEY in Path<D>]: LeafValue<D, KEY>
 }
 
 /**
@@ -126,9 +218,21 @@ export type Defaults<D extends TreeDomain> = Tree<D>
 export type Test<D extends TreeDomain> = List<D>
 
 /**
+ * The function that sets the expected results of a testcase.
+ *
+ * - With `expected` (E is a domain): receives the conditions, as a tree and flattened,
+ *   and returns every expected result as a tree. A missing result is a type error.
+ * - Without `expected`: receives the testcase and modifies it or returns a new one.
+ */
+export type Expect<D extends TreeDomain, E extends TreeDomain | undefined = undefined> =
+	[E] extends [TreeDomain]
+		? (conditions: Tree<D>, flat: Flat<D>) => Tree<E>
+		: (testcase: Test<D>) => Test<D> | void
+
+/**
  * A perspective from which testcases are expanded.
  */
-export type Perspective<D extends TreeDomain> = {
+export type Perspective<D extends TreeDomain, E extends TreeDomain | undefined = undefined> = {
 	/** Title written into the `Perspective` column of each testcase. */
 	readonly title: string,
 	/** Parameters fixed to a single value in this perspective. */
@@ -137,11 +241,8 @@ export type Perspective<D extends TreeDomain> = {
 	},
 	/** Parameters whose values are combined in this perspective. */
 	readonly variables: readonly Path<D>[],
-	/**
-	 * Sets the expected result of a testcase.
-	 * Either modify the given testcase or return a new one.
-	 */
-	readonly expect: (testcase: Test<D>) => Test<D> | void,
+	/** Sets the expected results of each testcase. */
+	readonly expect: Expect<D, E>,
 	/**
 	 * Strength of the Covering Array, from 1 to the number of variables.
 	 * When omitted, every combination of the variables is generated.
@@ -152,12 +253,13 @@ export type Perspective<D extends TreeDomain> = {
 /**
  * Collection of perspectives.
  */
-export type Perspectives<D extends TreeDomain> = readonly Perspective<D>[]
+export type Perspectives<D extends TreeDomain, E extends TreeDomain | undefined = undefined> =
+	readonly Perspective<D, E>[]
 
 /**
  * A combination of values that must not appear in a testcase.
  * A testcase is excluded when it matches every condition of the exclusion.
- * Each condition is either a value or a regular expression.
+ * Each condition is either a value or a regular expression, tested against the value converted to a string.
  */
 export type Exclusion<D extends TreeDomain> = {
 	readonly [KEY in Path<D>]?: LeafValue<D, KEY> | RegExp
@@ -170,6 +272,7 @@ export type Exclusions<D extends TreeDomain> = readonly Exclusion<D>[]
 
 /**
  * Options for exporting the testcases to files.
+ * Values declared with `values()` are written with their labels.
  */
 export type ExportOption = {
 	json?: {
@@ -183,34 +286,90 @@ export type ExportOption = {
 }
 
 /**
+ * Shape of the returned testcases.
+ * - `"flat"`: one object per testcase whose keys are paths, like `Given.User.Type`.
+ * - `"tree"`: `{ id, perspective, conditions, expected }`, with the conditions and expected results as trees.
+ */
+export type OutputFormat = "flat" | "tree"
+
+/**
  * Arguments of `generateTests`.
  */
-export type GeneratingOption<D extends TreeDomain> = {
+export type GeneratingOption<
+	D extends TreeDomain,
+	E extends TreeDomain | undefined = undefined,
+	O extends OutputFormat = "flat",
+> = {
+	/** Conditions: every parameter and the values it can take. */
 	domain: D,
+	/**
+	 * Expected results: every result and the values it can take.
+	 * They are not combined, need no defaults, and are set by `expect`.
+	 */
+	expected?: E,
 	/** When omitted, the first value of each parameter is used. */
 	defaults?: Defaults<D>,
 	exclusions?: Exclusions<D>,
-	perspectives: Perspectives<D>,
+	perspectives: Perspectives<D, E>,
+	/** Shape of the returned testcases; `"flat"` by default. */
+	output?: O,
 	export_option?: ExportOption,
 }
+
+/**
+ * A testcase in the `"flat"` output.
+ */
+export type FlatCase<D extends TreeDomain, E extends TreeDomain | undefined = undefined> =
+	[E] extends [TreeDomain]
+		? { ID: string, Perspective: string } & Flat<D> & Flat<E>
+		: Test<D>
+
+/**
+ * A testcase in the `"tree"` output.
+ */
+export type TreeCase<D extends TreeDomain, E extends TreeDomain | undefined = undefined> =
+	{ id: string, perspective: string, conditions: Tree<D> } &
+	([E] extends [TreeDomain] ? { expected: Tree<E> } : {})
+
+/**
+ * Return type of `generateTests`.
+ */
+export type GeneratedTests<
+	D extends TreeDomain,
+	E extends TreeDomain | undefined = undefined,
+	O extends OutputFormat = "flat",
+> = O extends "tree" ? TreeCase<D, E>[] : FlatCase<D, E>[]
 
 //=============================================================================================================
 //	Internal Types
 //=============================================================================================================
 /** Flattened domain: path -> allowed values */
-type FlatDomain = Record<string, readonly string[]>
-/** A (possibly partial) testcase: path -> value */
-type Row = Record<string, string>
+type FlatDomain = Record<string, readonly Value[]>
+/** A domain flattened, with what is needed to rebuild trees and to write labels */
+type Schema = {
+	/** The domain as given */
+	tree: TreeDomain,
+	/** path -> allowed values */
+	values: FlatDomain,
+	/** path -> keys from the root to the leaf */
+	segments: Record<string, readonly string[]>,
+	/** path -> (value converted to a string -> label) */
+	labels: Record<string, Record<string, string>>,
+}
+/** A (possibly partial) testcase: path -> value. An empty cell is `undefined`. */
+type Row = Record<string, Value>
 /** Flattened exclusion: path -> value or pattern */
-type FlatExclusion = Record<string, string | RegExp>
+type FlatExclusion = Record<string, Value | RegExp>
 /** Perspective without generics */
 type FlatPerspective = {
 	title: string,
-	constants: Record<string, string>,
+	constants: Row,
 	variables: readonly string[],
-	expect: (testcase: Row) => Row | void,
+	expect: (testcase: unknown, flat?: Row) => unknown,
 	strength?: number,
 }
+/** Tree of concrete values, without generics */
+type TreeValues = { [key: string]: TreeValues | Value }
 
 /** Column names added by this tool; a domain must not use them. */
 const RESERVED_KEYS = ["ID", "Perspective"]
@@ -221,51 +380,92 @@ const RESERVED_KEYS = ["ID", "Perspective"]
 /**
  * Generates the complete set of testcases.
  *
- * Columns of each testcase are ordered as `ID`, `Perspective`, then the parameters in the order of the domain.
+ * In the `"flat"` output, the columns are ordered as `ID`, `Perspective`, the parameters of the domain,
+ * then the expected results, each in the order they are declared.
  * When `export_option` is given, the files are written before this function returns.
  */
-export function generateTests<D extends TreeDomain>(
-	option: GeneratingOption<D>,
-): Test<D>[] {
-	const domain = flattenDomain(option.domain)
-	const keys = Object.keys(domain)
+export function generateTests<
+	D extends TreeDomain,
+	E extends TreeDomain | undefined = undefined,
+	O extends OutputFormat = "flat",
+>(
+	option: GeneratingOption<D, E, O>,
+): GeneratedTests<D, E, O> {
+	const domain = flattenSchema(option.domain, "Domain")
+	const expected = option.expected !== undefined ? flattenSchema(option.expected, "Expected") : undefined
+	if (expected) {
+		for (const key of Object.keys(expected.values)) {
+			if (key in domain.values) {
+				throw new Error(`Expected: "${key}" is also a parameter of the domain.`)
+			}
+		}
+	}
+	const output: OutputFormat = option.output ?? "flat"
+	if (output !== "flat" && output !== "tree") {
+		throw new Error(`output must be "flat" or "tree", but it is ${JSON.stringify(output)}.`)
+	}
+
 	const exclusions = (option.exclusions ?? []) as unknown as readonly FlatExclusion[]
-	validateExclusions(domain, exclusions)
+	validateExclusions(domain.values, exclusions)
+	const defaults = flattenDefaults(domain, option.defaults as unknown as TreeValues | undefined)
 
-	const defaults = option.defaults !== undefined
-		? flattenDefaults(domain, option.defaults as unknown as TreeValues)
-		: firstValues(domain)
-
-	const tests: Row[] = []
-	for (const perspective of option.perspectives) {
-		const rows = generateTestsByPerspective(
-			domain,
-			defaults,
-			exclusions,
-			perspective as unknown as FlatPerspective,
-		)
-		for (const row of rows) {
-			// Arrange key order: ID, Perspective, then the parameters
-			const test: Row = {
-				ID: `${tests.length + 1}`,
+	const rows: Row[] = []
+	for (const perspective of option.perspectives as unknown as readonly FlatPerspective[]) {
+		const conditions = generateTestsByPerspective(domain.values, defaults, exclusions, perspective)
+		for (const condition of conditions) {
+			const id = `${rows.length + 1}`
+			rows.push({
+				ID: id,
 				Perspective: perspective.title,
-			}
-			for (const key of keys) {
-				test[key] = row[key]
-			}
-			tests.push(test)
+				...applyExpect(domain, expected, perspective, condition, id),
+			})
 		}
 	}
 
 	if (option.export_option) {
-		exportTests(domain, tests, option.export_option)
+		exportTests(domain, expected, rows, output, option.export_option)
 	}
 
-	return tests as Test<D>[]
+	const result = output === "tree"
+		? rows.map(row => toTreeCase(domain, expected, row, (_, value) => value))
+		: rows
+	return result as unknown as GeneratedTests<D, E, O>
 }
 
 /**
- * Generates the testcases of one perspective.
+ * Calls `expect` for one testcase and returns its parameters and expected results, flattened and in order.
+ */
+function applyExpect(
+	domain: Schema,
+	expected: Schema | undefined,
+	perspective: FlatPerspective,
+	condition: Row,
+	id: string,
+): Row {
+	const row: Row = {}
+	if (expected) {
+		const result = perspective.expect(toTree(domain, condition), { ...condition })
+		const context = `Test ${id} (perspective "${perspective.title}"): expected`
+		checkTree(expected.tree, result, "", context, true)
+		for (const key of Object.keys(domain.values)) {
+			row[key] = condition[key]
+		}
+		for (const key of Object.keys(expected.values)) {
+			row[key] = getIn(result, expected.segments[key]) as Value
+		}
+	} else {
+		// Without `expected`, the testcase is modified in place or replaced
+		const testcase: Row = { ...condition }
+		const result = (perspective.expect(testcase) as Row | undefined) ?? testcase
+		for (const key of Object.keys(domain.values)) {
+			row[key] = result[key]
+		}
+	}
+	return row
+}
+
+/**
+ * Generates the conditions of the testcases of one perspective.
  */
 function generateTestsByPerspective(
 	domain: FlatDomain,
@@ -283,10 +483,8 @@ function generateTestsByPerspective(
 		throw new Error(`Perspective "${title}": the constants match an exclusion, so no testcase can be generated.`)
 	}
 
-	// 1. Covering Array whose cells not needed by the combinations are filled with defaults
-	const rows = generateCoveringArray(domain, completer, fixed, variables, strength)
-	// 2. Expected results
-	return rows.map(row => (perspective.expect(row) as Row | undefined) ?? row)
+	// Covering Array whose cells not needed by the combinations are filled with defaults
+	return generateCoveringArray(domain, completer, fixed, variables, strength)
 }
 
 /**
@@ -367,7 +565,7 @@ function generateCoveringArray(
 
 		// Horizontal growth
 		for (const row of rows) {
-			let best: string | undefined
+			let best: Value | undefined
 			let best_covered: string[] = []
 			for (const value of domain[variable]) {
 				const candidate = { ...row, [variable]: value }
@@ -514,7 +712,10 @@ class Completer {
 	 * Defaults are preferred; other values are tried only when the defaults would be excluded.
 	 */
 	complete(partial: Row): Row | null {
-		const cache_key = JSON.stringify(this.keys.map(key => partial[key] ?? null))
+		// Values are identified by their position in the domain, since `null` is a value
+		const cache_key = this.keys
+			.map(key => partial[key] === undefined ? -1 : this.domain[key].indexOf(partial[key]))
+			.join(",")
 		if (!this.cache.has(cache_key)) {
 			this.cache.set(cache_key, this.search(partial))
 		}
@@ -564,7 +765,7 @@ function isExcluded(row: Row, exclusions: readonly FlatExclusion[]): boolean {
 			if (condition instanceof RegExp) {
 				// A global or sticky pattern keeps its position between calls
 				condition.lastIndex = 0
-				return condition.test(value)
+				return condition.test(String(value))
 			}
 			return value === condition
 		})
@@ -599,80 +800,203 @@ function validateValue(
 	key: string,
 	value: unknown,
 	context: string,
-): asserts value is string {
+): asserts value is Value {
 	if (!(key in domain)) {
 		throw new Error(`${context}: "${key}" is not in the domain.`)
 	}
-	if (typeof value !== "string" || !domain[key].includes(value)) {
+	if (!isValue(value) || !domain[key].includes(value)) {
 		throw new Error(`${context}: ${JSON.stringify(value)} is not a value of "${key}".`)
 	}
 }
 
 /**
- * Flattens the domain into a one-dimensional associative array, keeping the order of the keys.
+ * Whether a value can be a value of a parameter or an expected result.
  */
-function flattenDomain(tree: TreeDomain, parent_path = "", result: FlatDomain = {}): FlatDomain {
-	for (const key of Object.keys(tree)) {
-		const value: unknown = tree[key]
-		const path = parent_path === "" ? key : `${parent_path}.${key}`
-		if (parent_path === "" && RESERVED_KEYS.includes(key)) {
-			throw new Error(`Domain: "${key}" is reserved for the output and cannot be a parameter.`)
-		}
-		if (Array.isArray(value)) {
-			if (value.length === 0) {
-				throw new Error(`Domain: "${path}" has no values.`)
-			}
-			if (!value.every(v => typeof v === "string")) {
-				throw new Error(`Domain: every value of "${path}" must be a string.`)
-			}
-			if (new Set(value).size !== value.length) {
-				throw new Error(`Domain: "${path}" has duplicate values.`)
-			}
-			if (path in result) {
-				throw new Error(`Domain: "${path}" is defined twice.`)
-			}
-			result[path] = value
-		} else if (typeof value === "object" && value !== null) {
-			flattenDomain(value as TreeDomain, path, result)
-		} else {
-			throw new Error(`Domain: "${path}" must be an array of strings or an object.`)
-		}
-	}
-	return result
+function isValue(value: unknown): value is Value {
+	return value === null ||
+		typeof value === "string" ||
+		typeof value === "boolean" ||
+		(typeof value === "number" && Number.isFinite(value))
 }
 
-/** Tree of concrete values, without generics */
-type TreeValues = { [key: string]: TreeValues | string }
+/**
+ * Whether a node of a domain is a leaf (a list of values).
+ */
+function isLeafDomain(node: unknown): node is LeafDomain {
+	return Array.isArray(node) || node instanceof Values
+}
+
+/**
+ * The values of a leaf of a domain.
+ */
+function leafValues(leaf: LeafDomain): readonly Value[] {
+	return leaf instanceof Values ? leaf.list : leaf
+}
+
+/**
+ * Flattens a domain, keeping the order of the keys, and checks that it is well-formed.
+ */
+function flattenSchema(tree: TreeDomain, name: string): Schema {
+	const schema: Schema = { tree, values: {}, segments: {}, labels: {} }
+	const walk = (node: TreeDomain, segments: readonly string[]) => {
+		for (const key of Object.keys(node)) {
+			const child: unknown = node[key]
+			const path_segments = [...segments, key]
+			const path = path_segments.join(".")
+			if (segments.length === 0 && RESERVED_KEYS.includes(key)) {
+				throw new Error(`${name}: "${key}" is reserved for the output and cannot be used.`)
+			}
+			if (isLeafDomain(child)) {
+				const list = leafValues(child)
+				if (!Array.isArray(list) || list.length === 0) {
+					throw new Error(`${name}: "${path}" has no values.`)
+				}
+				if (!list.every(isValue)) {
+					throw new Error(`${name}: every value of "${path}" must be a string, a finite number, a boolean or null.`)
+				}
+				if (new Set(list.map(value => `${typeof value}:${value}`)).size !== list.length) {
+					throw new Error(`${name}: "${path}" has duplicate values.`)
+				}
+				if (new Set(list.map(String)).size !== list.length) {
+					throw new Error(`${name}: values of "${path}" must differ when converted to strings.`)
+				}
+				if (path in schema.values) {
+					throw new Error(`${name}: "${path}" is defined twice.`)
+				}
+				const labels: Record<string, string> = {}
+				if (child instanceof Values) {
+					for (const [label_key, label] of Object.entries(child.labels)) {
+						if (label === undefined) {
+							continue
+						}
+						if (!list.some(value => String(value) === label_key)) {
+							throw new Error(`${name}: the label of "${path}" for "${label_key}" matches no value.`)
+						}
+						labels[label_key] = label
+					}
+				}
+				schema.values[path] = list
+				schema.segments[path] = path_segments
+				schema.labels[path] = labels
+			} else if (typeof child === "object" && child !== null) {
+				walk(child as TreeDomain, path_segments)
+			} else {
+				throw new Error(`${name}: "${path}" must be an array of values, values(), or an object.`)
+			}
+		}
+	}
+	walk(tree, [])
+	return schema
+}
+
+/**
+ * Checks that a tree of values follows the structure of a domain and uses only its values.
+ * With `require_all`, every leaf must have a value.
+ */
+function checkTree(
+	domain: TreeDomain,
+	tree: unknown,
+	parent_path: string,
+	context: string,
+	require_all: boolean,
+) {
+	if (typeof tree !== "object" || tree === null || Array.isArray(tree)) {
+		throw new Error(`${context}: ${parent_path === "" ? "the result" : `"${parent_path}"`} must be an object.`)
+	}
+	const node = tree as Record<string, unknown>
+	for (const key of Object.keys(node)) {
+		if (!(key in domain)) {
+			throw new Error(`${context}: "${parent_path === "" ? key : `${parent_path}.${key}`}" is not declared.`)
+		}
+	}
+	for (const key of Object.keys(domain)) {
+		const path = parent_path === "" ? key : `${parent_path}.${key}`
+		const child_domain = domain[key]
+		const child = node[key]
+		if (child === undefined) {
+			if (require_all) {
+				throw new Error(`${context}: "${path}" is not set.`)
+			}
+			continue
+		}
+		if (isLeafDomain(child_domain)) {
+			if (!isValue(child) || !leafValues(child_domain).includes(child)) {
+				throw new Error(`${context}: ${JSON.stringify(child)} is not a value of "${path}".`)
+			}
+		} else {
+			checkTree(child_domain, child, path, context, require_all)
+		}
+	}
+}
+
+/**
+ * The value at the end of a list of keys, or `undefined`.
+ */
+function getIn(tree: unknown, segments: readonly string[]): unknown {
+	let node = tree
+	for (const segment of segments) {
+		if (typeof node !== "object" || node === null) {
+			return undefined
+		}
+		node = (node as Record<string, unknown>)[segment]
+	}
+	return node
+}
+
+/**
+ * Sets a value at the end of a list of keys, creating the objects on the way.
+ */
+function setIn(tree: TreeValues, segments: readonly string[], value: Value) {
+	let node = tree
+	segments.slice(0, -1).forEach(segment => {
+		if (typeof node[segment] !== "object" || node[segment] === null) {
+			node[segment] = {}
+		}
+		node = node[segment] as TreeValues
+	})
+	node[segments[segments.length - 1]] = value
+}
+
+/**
+ * Rebuilds the tree of a schema from a flattened row.
+ */
+function toTree(schema: Schema, row: Row, map: (key: string, value: Value) => unknown = (_, value) => value): TreeValues {
+	const tree: TreeValues = {}
+	for (const key of Object.keys(schema.values)) {
+		setIn(tree, schema.segments[key], map(key, row[key]) as Value)
+	}
+	return tree
+}
+
+/**
+ * Converts a flattened testcase into the `"tree"` output.
+ */
+function toTreeCase(
+	domain: Schema,
+	expected: Schema | undefined,
+	row: Row,
+	map: (key: string, value: Value) => unknown,
+) {
+	return {
+		id: row.ID,
+		perspective: row.Perspective,
+		conditions: toTree(domain, row, map),
+		...(expected ? { expected: toTree(expected, row, map) } : {}),
+	}
+}
 
 /**
  * Flattens the defaults into a one-dimensional associative array.
  * Parameters missing from the defaults take their first value.
  */
-function flattenDefaults(domain: FlatDomain, tree: TreeValues): Row {
-	const result = firstValues(domain)
-	const walk = (node: TreeValues, parent_path: string) => {
-		for (const key of Object.keys(node)) {
-			const value = node[key]
-			const path = parent_path === "" ? key : `${parent_path}.${key}`
-			if (typeof value === "object" && value !== null) {
-				walk(value, path)
-			} else {
-				validateValue(domain, path, value, "Defaults")
-				result[path] = value
-			}
-		}
-	}
-	walk(tree, "")
-	return result
-}
-
-/**
- * The first value of every parameter.
- */
-function firstValues(domain: FlatDomain): Row {
+function flattenDefaults(domain: Schema, tree: TreeValues | undefined): Row {
 	const result: Row = {}
-	for (const key of Object.keys(domain)) {
-		result[key] = domain[key][0]
+	if (tree !== undefined) {
+		checkTree(domain.tree, tree, "", "Defaults", false)
+	}
+	for (const key of Object.keys(domain.values)) {
+		const value = getIn(tree, domain.segments[key])
+		result[key] = value === undefined ? domain.values[key][0] : value as Value
 	}
 	return result
 }
@@ -681,27 +1005,46 @@ function firstValues(domain: FlatDomain): Row {
 //	Export
 //=============================================================================================================
 /**
- * Writes the testcases to the files given in the option.
+ * Writes the testcases to the files given in the option, with the labels of the values.
  * Errors are thrown to the caller.
  */
-function exportTests(domain: FlatDomain, tests: readonly Row[], option: ExportOption) {
+function exportTests(
+	domain: Schema,
+	expected: Schema | undefined,
+	rows: readonly Row[],
+	output: OutputFormat,
+	option: ExportOption,
+) {
 	// Loaded only when needed, so that the rest of the library does not depend on Node.js
 	const fs: typeof import("fs") = require("fs")
+	const labels = { ...domain.labels, ...expected?.labels }
+	const label = (key: string, value: Value): Value => labels[key]?.[String(value)] ?? value
 	if (option.json) {
-		fs.writeFileSync(option.json.file_path, JSON.stringify(tests, null, "\t"))
+		const labelled = output === "tree"
+			? rows.map(row => toTreeCase(domain, expected, row, label))
+			: rows.map(row => {
+				const result: Record<string, Value> = {}
+				for (const key of Object.keys(row)) {
+					result[key] = key in labels ? label(key, row[key]) : row[key]
+				}
+				return result
+			})
+		fs.writeFileSync(option.json.file_path, JSON.stringify(labelled, null, "\t"))
 	}
 	if (option.markdown) {
 		const { file_path, true_symbol = "T", false_symbol = "F" } = option.markdown
-		fs.writeFileSync(file_path, toMarkdown(domain, tests, true_symbol, false_symbol))
+		const values = { ...domain.values, ...expected?.values }
+		fs.writeFileSync(file_path, toMarkdown(values, label, rows, true_symbol, false_symbol))
 	}
 }
 
 /**
  * Converts the testcases into a markdown decision table:
- * one row per value of each parameter, one column per testcase.
+ * one row per value of each parameter and expected result, one column per testcase.
  */
 function toMarkdown(
-	domain: FlatDomain,
+	values: FlatDomain,
+	label: (key: string, value: Value) => Value,
 	tests: readonly Row[],
 	true_symbol: string,
 	false_symbol: string,
@@ -709,12 +1052,12 @@ function toMarkdown(
 	const line = (cells: readonly string[]) => `|${cells.map(escapeMarkdownCell).join("|")}|\n`
 	let result = line(["", "", ...tests.map((_, t) => `#${t + 1}`)])
 	result += `|${"--|".repeat(tests.length + 2)}\n`
-	for (const key of Object.keys(domain)) {
-		domain[key].forEach((value, v) => {
+	for (const key of Object.keys(values)) {
+		values[key].forEach((value, v) => {
 			result += line([
-				// The parameter name is written only on its first row
+				// The name is written only on its first row
 				v === 0 ? key : "",
-				value,
+				String(label(key, value)),
 				...tests.map(test => test[key] === value ? true_symbol : false_symbol),
 			])
 		})
