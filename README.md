@@ -17,6 +17,7 @@ Other features:
 
 - Structured expected results, such as "allowed or not, for each of 15 actions", declared apart from the conditions and returned as typed trees.
 - Values other than strings (`true`, `false`, numbers, `null`), with labels for the exported files.
+- State transition tests: sequences of events generated from a state machine, covering every sequence of n + 1 transitions (n-switch coverage).
 - Export to JSON, or to a Markdown decision table.
 - Exclusions by value or by regular expression.
 
@@ -108,7 +109,7 @@ The result is an array with one object per test case (6 test cases here, since t
 
 Each test case has the columns `ID` (sequential, from `"1"`), `Perspective` (the title of its perspective), then every parameter of the domain, in the order of the domain. The type of `tests` is `Test<ExampleDomain>[]`, so `tests[0]["Condition.Device"]` is typed as `"Mobile" | "PC" | undefined`.
 
-More examples are in [examples/](examples/); run them with `npm run example:01` to `npm run example:04`.
+More examples are in [examples/](examples/); run them with `npm run example:01` to `npm run example:05`.
 
 ## Usage
 `generateTests` takes one object with the following properties.
@@ -339,6 +340,61 @@ Helpers:
 With `output: "flat"` (the default), each test case is one object: `ID`, `Perspective`, the conditions, then the expected results, all keyed by path, like `"Edit.Allowed"`.
 
 To declare perspectives apart from the call, use `Perspectives<typeof domain, typeof expected>`.
+
+## State transition tests
+`generateTransitionTests` generates tests from a state machine. Each test is a sequence of steps from the initial state.
+
+```ts
+import { generateTransitionTests, values } from "tdt";
+
+const machine = {
+	initial: "Idle",
+	transitions: [
+		{ from: "Idle",    event: "Start",  to: "Running" },
+		{ from: "Running", event: "Pause",  to: "Paused" },
+		{ from: "Paused",  event: "Resume", to: "Running" },
+		{ from: "Running", event: "Stop",   to: "Idle" },
+		{ from: "Paused",  event: "Stop",   to: "Idle" },
+	],
+} as const;
+
+const tests = generateTransitionTests({ machine, switch: 1 });
+tests[0].steps.map((step) => step.event);
+// ["Start", "Pause", "Resume", "Pause", "Stop", "Start", "Stop", "Start", "Pause", "Resume", "Stop"]
+tests[0].steps[0];
+// { from: "Idle", event: "Start", to: "Running", valid: true }
+```
+
+| Property | Required | Description |
+|--|--|--|
+| `machine` | yes | `initial` and `transitions` (`{ from, event, to }`). A state accepts at most one transition per event, and every state must be reachable from `initial`. |
+| `switch` | no | n of the n-switch coverage; `0` by default. Every sequence of n + 1 consecutive transitions appears in at least one test: `0` covers every transition, `1` every pair of consecutive transitions, `2` every sequence of 3. |
+| `invalid` | no | `true` adds one test for each event that a state does not accept: a shortest path to the state, then that event. Such a step has `valid: false`, and its `to` is its `from` (the state does not change). |
+| `max_steps` | no | The maximum number of steps of a test. Unlimited by default, so that the tests are as few as possible. |
+| `expected` | no | Expected results of each step, declared like [`expected`](#structured-expected-results) of `generateTests`. |
+| `expect` | with `expected` | `(step, { index, previous }) => results`: returns every expected result of a step as a tree. A missing result is a type error, and is also checked at runtime with the test ID and the step number. |
+| `export_option` | no | JSON, or a Markdown table with one row per step. |
+
+Each test is `{ id, kind, steps }`, where `kind` is `"valid"` or `"invalid"`. The states and events are typed from the machine, so a misspelled event name in `expect` is a type error.
+
+```ts
+const tests = generateTransitionTests({
+	machine,
+	switch: 1,
+	invalid: true,
+	expected: {
+		"Screen": values(["list", "player"], { list: "List", player: "Player" }),
+		"ErrorShown": [true, false],
+	},
+	expect: (step) => ({
+		"Screen": step.to === "Idle" ? "list" : "player",
+		"ErrorShown": !step.valid,
+	}),
+});
+tests[0].steps[0].expected; // { Screen: "player", ErrorShown: false }
+```
+
+The tests are built greedily: each test is extended by the shortest route to a sequence not covered yet, so the total number of steps stays close to the number of sequences to cover. The result is deterministic. If a sequence cannot fit within `max_steps`, an `Error` names it.
 
 ## Development
 ```sh

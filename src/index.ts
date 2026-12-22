@@ -385,8 +385,8 @@ const RESERVED_KEYS = ["ID", "Perspective"]
  * When `export_option` is given, the files are written before this function returns.
  */
 export function generateTests<
-	D extends TreeDomain,
-	E extends TreeDomain | undefined = undefined,
+	const D extends TreeDomain,
+	const E extends TreeDomain | undefined = undefined,
 	O extends OutputFormat = "flat",
 >(
 	option: GeneratingOption<D, E, O>,
@@ -1073,4 +1073,380 @@ function escapeMarkdownCell(text: string): string {
 		.replace(/\\/g, "\\\\")
 		.replace(/\|/g, "\\|")
 		.replace(/\r?\n/g, "<br>")
+}
+
+//=============================================================================================================
+//	State transitions
+//=============================================================================================================
+/**
+ * A transition of a state machine: the event `event` in the state `from` leads to the state `to`.
+ */
+export type Transition = {
+	readonly from: string,
+	readonly event: string,
+	readonly to: string,
+}
+
+/**
+ * A state machine: its initial state and its transitions.
+ * A state accepts at most one transition per event.
+ */
+export type StateMachine = {
+	readonly initial: string,
+	readonly transitions: readonly Transition[],
+}
+
+/** Union of the states of a state machine */
+export type StateOf<M extends StateMachine> =
+	M["initial"] | M["transitions"][number]["from"] | M["transitions"][number]["to"]
+
+/** Union of the events of a state machine */
+export type EventOf<M extends StateMachine> = M["transitions"][number]["event"]
+
+/**
+ * One step of a transition test: an event sent in the state `from`.
+ * For an invalid event (`valid: false`), the state does not change: `to` equals `from`.
+ */
+export type Step<M extends StateMachine = StateMachine> = {
+	from: StateOf<M>,
+	event: EventOf<M>,
+	to: StateOf<M>,
+	valid: boolean,
+}
+
+/** What `expect` knows about the position of a step */
+export type StepContext<M extends StateMachine = StateMachine> = {
+	/** Position of the step in its test, from 0 */
+	index: number,
+	/** The steps before it in the same test */
+	previous: readonly Step<M>[],
+}
+
+/**
+ * Returns every expected result of one step as a tree. A missing result is a type error.
+ */
+export type StepExpect<M extends StateMachine, E extends TreeDomain> =
+	(step: Step<M>, context: StepContext<M>) => Tree<E>
+
+/**
+ * Arguments of `generateTransitionTests`.
+ */
+export type TransitionOption<M extends StateMachine, E extends TreeDomain | undefined = undefined> = {
+	machine: M,
+	/**
+	 * n of the n-switch coverage: every sequence of n + 1 consecutive transitions is tested.
+	 * `0` (default) tests every transition, `1` every pair of consecutive transitions, and so on.
+	 */
+	switch?: number,
+	/** Also tests every event that a state does not accept, one test each. Default `false`. */
+	invalid?: boolean,
+	/** Maximum number of steps of a test. Unlimited by default. */
+	max_steps?: number,
+	/** Expected results of each step, declared like the `expected` of `generateTests`. */
+	expected?: E,
+	/** Sets the expected results of each step; required with `expected`. */
+	expect?: [E] extends [TreeDomain] ? StepExpect<M, E> : never,
+	export_option?: ExportOption,
+}
+
+/** A step in the result, with its expected results when `expected` is given */
+export type TransitionStep<M extends StateMachine, E extends TreeDomain | undefined = undefined> =
+	Step<M> & ([E] extends [TreeDomain] ? { expected: Tree<E> } : {})
+
+/**
+ * A transition test: a sequence of steps from the initial state.
+ * `kind` is `"invalid"` when its last step sends an event that the state does not accept.
+ */
+export type TransitionCase<M extends StateMachine, E extends TreeDomain | undefined = undefined> = {
+	id: string,
+	kind: "valid" | "invalid",
+	steps: TransitionStep<M, E>[],
+}
+
+/** The graph of a checked state machine */
+type Graph = {
+	machine: StateMachine,
+	/** States in the order they first appear: the initial state, then the transitions */
+	states: string[],
+	/** Events in the order they first appear */
+	events: string[],
+	/** state -> indexes of its transitions, in the order they are declared */
+	outgoing: Map<string, number[]>,
+	/** state -> indexes of the transitions of a shortest path from the initial state */
+	paths: Map<string, number[]>,
+}
+
+/**
+ * Generates tests of a state machine that cover every sequence of n + 1 consecutive transitions
+ * (n-switch coverage), and optionally every event that a state does not accept.
+ *
+ * Every test starts from the initial state. The tests are built greedily: each test is extended by
+ * the shortest route that covers a sequence not covered yet, so that the tests are few and short.
+ * The result is the same on every run.
+ */
+export function generateTransitionTests<
+	const M extends StateMachine,
+	const E extends TreeDomain | undefined = undefined,
+>(
+	option: TransitionOption<M, E>,
+): TransitionCase<M, E>[] {
+	const n = option.switch ?? 0
+	if (!Number.isInteger(n) || n < 0) {
+		throw new Error(`switch must be an integer of 0 or more, but it is ${n}.`)
+	}
+	const max_steps = option.max_steps
+	if (max_steps !== undefined && (!Number.isInteger(max_steps) || max_steps < 1)) {
+		throw new Error(`max_steps must be an integer of 1 or more, but it is ${max_steps}.`)
+	}
+	const expected = option.expected !== undefined ? flattenSchema(option.expected, "Expected") : undefined
+	const expect = option.expect as unknown as ((step: Step, context: StepContext) => unknown) | undefined
+	if (expected && !expect) {
+		throw new Error("expect is required with expected.")
+	}
+	if (!expected && expect) {
+		throw new Error("expected is required with expect.")
+	}
+
+	const graph = checkMachine(option.machine)
+	const transitions = graph.machine.transitions
+	const toStep = (index: number): Step => ({ ...pick(transitions[index]), valid: true })
+
+	const cases: { kind: "valid" | "invalid", steps: Step[] }[] = coverSwitches(graph, n, max_steps)
+		.map(sequence => ({ kind: "valid", steps: sequence.map(toStep) }))
+
+	if (option.invalid) {
+		for (const state of graph.states) {
+			const accepted = new Set((graph.outgoing.get(state) ?? []).map(index => transitions[index].event))
+			for (const event of graph.events.filter(event => !accepted.has(event))) {
+				const path = graph.paths.get(state) as number[]
+				if (max_steps !== undefined && path.length + 1 > max_steps) {
+					throw new Error(
+						`The invalid event "${event}" in the state "${state}" needs ${path.length + 1} steps, more than max_steps (${max_steps}).`
+					)
+				}
+				cases.push({
+					kind: "invalid",
+					steps: [...path.map(toStep), { from: state, event, to: state, valid: false }],
+				})
+			}
+		}
+	}
+
+	// Expected results of each step
+	const flat_expected: Row[][] = cases.map(() => [])
+	const result = cases.map((test, t) => {
+		const id = `${t + 1}`
+		const steps = test.steps.map((step, s) => {
+			if (!expected || !expect) {
+				return step
+			}
+			const value = expect({ ...step }, { index: s, previous: test.steps.slice(0, s).map(previous => ({ ...previous })) })
+			checkTree(expected.tree, value, "", `Test ${id} step ${s + 1} (${describeStep(step)}): expected`, true)
+			const flat: Row = {}
+			for (const key of Object.keys(expected.values)) {
+				flat[key] = getIn(value, expected.segments[key]) as Value
+			}
+			flat_expected[t].push(flat)
+			return { ...step, expected: toTree(expected, flat) }
+		})
+		return { id, kind: test.kind, steps }
+	})
+
+	if (option.export_option) {
+		exportTransitionTests(expected, result, flat_expected, option.export_option)
+	}
+	return result as unknown as TransitionCase<M, E>[]
+}
+
+/**
+ * Copies the three fields of a transition, ignoring any other field.
+ */
+function pick(transition: Transition): Transition {
+	return { from: transition.from, event: transition.event, to: transition.to }
+}
+
+/**
+ * Describes a step for messages, like `Idle --Start--> Running`.
+ */
+function describeStep(step: Transition): string {
+	return `${step.from} --${step.event}--> ${step.to}`
+}
+
+/**
+ * Checks that a state machine is well-formed and that every state can be reached, and builds its graph.
+ */
+function checkMachine(machine: StateMachine): Graph {
+	if (typeof machine !== "object" || machine === null || typeof machine.initial !== "string") {
+		throw new Error("State machine: initial must be a string.")
+	}
+	if (!Array.isArray(machine.transitions)) {
+		throw new Error("State machine: transitions must be an array.")
+	}
+	const states: string[] = [machine.initial]
+	const events: string[] = []
+	const outgoing = new Map<string, number[]>()
+	const seen = new Map<string, number>()
+	machine.transitions.forEach((transition: Transition, index: number) => {
+		const context = `State machine: transition #${index + 1}`
+		if (typeof transition !== "object" || transition === null ||
+			!["from", "event", "to"].every(key => typeof (transition as Record<string, unknown>)[key] === "string")) {
+			throw new Error(`${context} must have the strings from, event and to.`)
+		}
+		const { from, event, to } = transition
+		const key = JSON.stringify([from, event])
+		if (seen.has(key)) {
+			throw new Error(`${context}: the state "${from}" already has a transition for "${event}" (#${(seen.get(key) as number) + 1}).`)
+		}
+		seen.set(key, index)
+		for (const state of [from, to]) {
+			if (!states.includes(state)) {
+				states.push(state)
+			}
+		}
+		if (!events.includes(event)) {
+			events.push(event)
+		}
+		outgoing.set(from, [...(outgoing.get(from) ?? []), index])
+	})
+
+	// Shortest paths from the initial state, which also tell the reachable states
+	const paths = new Map<string, number[]>([[machine.initial, []]])
+	const queue = [machine.initial]
+	while (queue.length > 0) {
+		const state = queue.shift() as string
+		for (const index of outgoing.get(state) ?? []) {
+			const to = machine.transitions[index].to
+			if (!paths.has(to)) {
+				paths.set(to, [...(paths.get(state) as number[]), index])
+				queue.push(to)
+			}
+		}
+	}
+	const unreachable = states.filter(state => !paths.has(state))
+	if (unreachable.length > 0) {
+		throw new Error(
+			`State machine: ${unreachable.map(state => `"${state}"`).join(", ")} cannot be reached from the initial state "${machine.initial}".`
+		)
+	}
+	return { machine, states, events, outgoing, paths }
+}
+
+/**
+ * Builds sequences of transitions, each from the initial state, that together contain every sequence of
+ * n + 1 consecutive transitions. Returns the indexes of the transitions.
+ */
+function coverSwitches(graph: Graph, n: number, max_steps: number | undefined): number[][] {
+	const { machine, outgoing } = graph
+	const transitions = machine.transitions
+	const key = (window: readonly number[]) => window.join(",")
+	const tail = (path: readonly number[]) => n === 0 ? [] : path.slice(-n)
+
+	// Every sequence of n + 1 consecutive transitions
+	const uncovered = new Map<string, number[]>()
+	const enumerate = (window: number[]) => {
+		if (window.length === n + 1) {
+			uncovered.set(key(window), window)
+			return
+		}
+		for (const index of outgoing.get(transitions[window[window.length - 1]].to) ?? []) {
+			enumerate([...window, index])
+		}
+	}
+	transitions.forEach((_, index) => enumerate([index]))
+
+	// Shortest route from the end of a sequence to the end of a window not covered yet
+	const findRoute = (sequence: readonly number[]): number[] | null => {
+		const remaining = max_steps === undefined ? Infinity : max_steps - sequence.length
+		const start = sequence.length === 0 ? machine.initial : transitions[sequence[sequence.length - 1]].to
+		type Node = { state: string, tail: number[], route: number[] }
+		const queue: Node[] = [{ state: start, tail: tail(sequence), route: [] }]
+		const visited = new Set<string>([`${start}|${key(tail(sequence))}`])
+		while (queue.length > 0) {
+			const node = queue.shift() as Node
+			if (node.route.length >= remaining) {
+				continue
+			}
+			for (const index of outgoing.get(node.state) ?? []) {
+				const window = [...node.tail, index]
+				const route = [...node.route, index]
+				if (window.length === n + 1 && uncovered.has(key(window))) {
+					return route
+				}
+				const next: Node = { state: transitions[index].to, tail: tail(window), route }
+				const visited_key = `${next.state}|${key(next.tail)}`
+				if (!visited.has(visited_key)) {
+					visited.add(visited_key)
+					queue.push(next)
+				}
+			}
+		}
+		return null
+	}
+
+	const sequences: number[][] = []
+	while (uncovered.size > 0) {
+		const sequence: number[] = []
+		for (let route = findRoute(sequence); route !== null; route = findRoute(sequence)) {
+			for (const index of route) {
+				sequence.push(index)
+				uncovered.delete(key(sequence.slice(-(n + 1))))
+			}
+			if (uncovered.size === 0) {
+				break
+			}
+		}
+		if (sequence.length === 0) {
+			// Only possible with max_steps: a window cannot be reached within it
+			const window = uncovered.values().next().value as number[]
+			throw new Error(
+				`The sequence ${window.map(index => describeStep(transitions[index])).join(", ")} cannot be tested within max_steps (${max_steps}).`
+			)
+		}
+		sequences.push(sequence)
+	}
+	return sequences
+}
+
+/**
+ * Writes the transition tests to the files given in the option, with the labels of the expected values.
+ */
+function exportTransitionTests(
+	expected: Schema | undefined,
+	cases: readonly { id: string, kind: string, steps: readonly Step[] }[],
+	flat_expected: readonly Row[][],
+	option: ExportOption,
+) {
+	const fs: typeof import("fs") = require("fs")
+	const label = (key: string, value: Value): Value => expected?.labels[key]?.[String(value)] ?? value
+	if (option.json) {
+		const labelled = cases.map((test, t) => ({
+			...test,
+			steps: test.steps.map((step, s) => expected
+				? { ...pick(step), valid: step.valid, expected: toTree(expected, flat_expected[t][s], label) }
+				: step),
+		}))
+		fs.writeFileSync(option.json.file_path, JSON.stringify(labelled, null, "\t"))
+	}
+	if (option.markdown) {
+		const { file_path, true_symbol = "T", false_symbol = "F" } = option.markdown
+		const keys = expected ? Object.keys(expected.values) : []
+		const line = (cells: readonly string[]) => `|${cells.map(escapeMarkdownCell).join("|")}|\n`
+		let result = line(["ID", "Step", "From", "Event", "To", "Valid", ...keys])
+		result += `|${"--|".repeat(6 + keys.length)}\n`
+		cases.forEach((test, t) => {
+			test.steps.forEach((step, s) => {
+				result += line([
+					// The ID is written only on the first step of a test
+					s === 0 ? test.id : "",
+					`${s + 1}`,
+					step.from,
+					step.event,
+					step.to,
+					step.valid ? true_symbol : false_symbol,
+					...keys.map(key => String(label(key, flat_expected[t][s][key]))),
+				])
+			})
+		})
+		fs.writeFileSync(file_path, result)
+	}
 }

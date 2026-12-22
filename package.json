@@ -47,12 +47,13 @@
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "pretest": "tsc -p tsconfig.json",
-    "test": "node --test build-test/test/index.test.js build-test/test/expected.test.js",
+    "test": "node --test build-test/test/index.test.js build-test/test/expected.test.js build-test/test/transition.test.js",
     "prepublishOnly": "npm run build && npm test",
     "example:01": "tsc -p tsconfig.json && node build-test/examples/01_basic/index.js",
     "example:02": "tsc -p tsconfig.json && node build-test/examples/02_not_typed_args/index.js",
     "example:03": "tsc -p tsconfig.json && node build-test/examples/03_regexp_exclusion/index.js",
-    "example:04": "tsc -p tsconfig.json && node build-test/examples/04_covering_array_strength/index.js"
+    "example:04": "tsc -p tsconfig.json && node build-test/examples/04_covering_array_strength/index.js",
+    "example:05": "tsc -p tsconfig.json && node build-test/examples/05_state_transition/index.js"
   },
   "author": "casago",
   "license": "MIT"
