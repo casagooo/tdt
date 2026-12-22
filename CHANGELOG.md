@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 ### Added
 - `generateTransitionTests`: tests generated from a state machine, covering every sequence of n + 1 consecutive transitions (n-switch coverage), optionally with a test for each event a state does not accept, typed expected results for each step, a maximum number of steps, and JSON and Markdown export.
